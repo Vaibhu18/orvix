@@ -171,13 +171,13 @@ export const useChatStore = create((set, get) => ({
       get().receiveNewMessage(data.message);
       return data.message;
     } catch (err) {
-      // Remove failed optimistic message so user knows it didn't send
+      // Remove only the unsaved temp placeholder (never delete a real message already delivered via Socket.IO)
       set((state) => {
         const list = state.messagesByConv[conversationId] || [];
         return {
           messagesByConv: {
             ...state.messagesByConv,
-            [conversationId]: list.filter((m) => m.clientTempId !== clientTempId && m._id !== clientTempId),
+            [conversationId]: list.filter((m) => m._id !== clientTempId),
           },
         };
       });
@@ -197,16 +197,17 @@ export const useChatStore = create((set, get) => ({
       const existingList = state.messagesByConv[cid] || [];
       const alreadyExistsById = existingList.some((m) => m._id === msg._id);
       const tempIdx = msg.clientTempId
-        ? existingList.findIndex((m) => m.clientTempId === msg.clientTempId || m._id === msg.clientTempId)
+        ? existingList.findIndex(
+            (m) => m._id !== msg._id && (m._id === msg.clientTempId || m.clientTempId === msg.clientTempId)
+          )
         : -1;
 
       let nextList;
       if (alreadyExistsById) {
-        // Replace if needed to ensure latest server state
-        nextList = existingList.map((m) => (m._id === msg._id ? { ...m, ...msg } : m));
-        if (tempIdx >= 0) {
-          nextList = nextList.filter((_, idx) => idx !== tempIdx);
-        }
+        // Update real message in-place and drop only any leftover temp placeholder (different _id)
+        nextList = existingList
+          .filter((m) => m._id === msg._id || !msg.clientTempId || m._id !== msg.clientTempId)
+          .map((m) => (m._id === msg._id ? { ...m, ...msg } : m));
       } else if (tempIdx >= 0) {
         // Seamlessly swap optimistic bubble with the real MongoDB message (no duplicate!)
         nextList = existingList.map((m, idx) => (idx === tempIdx ? msg : m));
