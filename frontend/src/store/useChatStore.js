@@ -46,14 +46,20 @@ export const useChatStore = create((set, get) => ({
   },
 
   selectConversation: async (conversationId) => {
-    set({ activeConversationId: conversationId, replyingTo: null, editingMessage: null });
+    const isCached = Boolean(conversationId && get().messagesByConv[conversationId]);
+    set({
+      activeConversationId: conversationId,
+      replyingTo: null,
+      editingMessage: null,
+      loadingMessages: conversationId ? !isCached : false,
+    });
     if (!conversationId) return;
 
     const socket = getSocket();
     socket?.emit("conversation:join", conversationId);
 
     // Fetch messages if not yet loaded
-    if (!get().messagesByConv[conversationId]) {
+    if (!isCached) {
       await get().fetchMessages(conversationId);
     }
 
@@ -62,7 +68,7 @@ export const useChatStore = create((set, get) => ({
   },
 
   fetchMessages: async (conversationId, before = null) => {
-    set({ loadingMessages: !before });
+    if (!before) set({ loadingMessages: true });
     try {
       const params = { limit: 50 };
       if (before) params.before = before;
@@ -70,14 +76,18 @@ export const useChatStore = create((set, get) => ({
       set((state) => {
         const existing = before ? state.messagesByConv[conversationId] || [] : [];
         const merged = before ? [...(data.messages || []), ...existing] : data.messages || [];
+        const isCurrent = state.activeConversationId === conversationId;
         return {
           messagesByConv: { ...state.messagesByConv, [conversationId]: merged },
           hasMoreByConv: { ...state.hasMoreByConv, [conversationId]: Boolean(data.hasMore) },
-          loadingMessages: false,
+          loadingMessages: !before && isCurrent ? false : state.loadingMessages,
         };
       });
     } catch {
-      set({ loadingMessages: false });
+      set((state) => ({
+        loadingMessages:
+          !before && state.activeConversationId === conversationId ? false : state.loadingMessages,
+      }));
     }
   },
 
