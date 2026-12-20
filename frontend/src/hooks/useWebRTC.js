@@ -228,33 +228,59 @@ export function useWebRTC() {
     useCallStore.getState().fetchCallLogs();
   }, [stopRingtone, stopStatsMonitor]);
 
-  const getLocalMedia = useCallback(async ({ callType, audioDeviceId, videoDeviceId, facingMode, noiseSuppression = true }) => {
-    const constraints = {
-      audio: {
-        deviceId: audioDeviceId ? { exact: audioDeviceId } : undefined,
-        echoCancellation: true,
-        autoGainControl: true,
-        noiseSuppression,
-        sampleRate: { ideal: 48000 },
-        channelCount: { ideal: 1 },
-      },
-      video:
-        callType === "video"
-          ? {
-              deviceId: videoDeviceId ? { exact: videoDeviceId } : undefined,
-              facingMode: videoDeviceId ? undefined : facingMode || "user",
-              width: { ideal: 1280, max: 1280 },
-              height: { ideal: 720, max: 720 },
-              frameRate: { ideal: 30, max: 30 },
-            }
-          : false,
+  const getLocalMedia = useCallback(async ({ callType, audioDeviceId, videoDeviceId, facingMode = "user", noiseSuppression = true }) => {
+    const audioConstraints = {
+      deviceId: audioDeviceId ? { exact: audioDeviceId } : undefined,
+      echoCancellation: true,
+      autoGainControl: true,
+      noiseSuppression,
+      sampleRate: { ideal: 48000 },
+      channelCount: { ideal: 1 },
     };
 
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const makeVideoConstraints = (useExactFacing) => {
+      if (callType !== "video") return false;
+      if (videoDeviceId) {
+        return {
+          deviceId: { exact: videoDeviceId },
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 720 },
+          frameRate: { ideal: 30, max: 30 },
+        };
+      }
+      return {
+        facingMode: useExactFacing ? { exact: facingMode } : { ideal: facingMode },
+        width: { ideal: 1280, max: 1280 },
+        height: { ideal: 720, max: 720 },
+        frameRate: { ideal: 30, max: 30 },
+      };
+    };
+
+    let stream;
+    try {
+      // Force front camera ("user") first when no specific deviceId is selected
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: makeVideoConstraints(!videoDeviceId),
+      });
+    } catch (err) {
+      // Fallback for single-camera / desktop webcams that reject { exact: "user" }
+      if (callType === "video" && !videoDeviceId && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: makeVideoConstraints(false),
+        });
+      } else {
+        throw err;
+      }
+    }
+
     stream.getAudioTracks().forEach((t) => {
+      t.enabled = true;
       if ("contentHint" in t) t.contentHint = "speech";
     });
     stream.getVideoTracks().forEach((t) => {
+      t.enabled = true;
       if ("contentHint" in t) t.contentHint = "motion";
     });
     localStreamRef.current = stream;
@@ -405,13 +431,15 @@ export function useWebRTC() {
 
       try {
         await loadIceServers();
-        const { noiseSuppression, selectedAudioInput, selectedVideoInput, facingMode } =
+        const { noiseSuppression, selectedAudioInput, selectedVideoInput } =
           useCallStore.getState();
+        // Always start every new video call with the front camera ("user")
+        useCallStore.getState().setControlState({ facingMode: "user" });
         await getLocalMedia({
           callType,
           audioDeviceId: selectedAudioInput,
           videoDeviceId: selectedVideoInput,
-          facingMode,
+          facingMode: "user",
           noiseSuppression,
         });
       } catch (err) {
@@ -470,13 +498,15 @@ export function useWebRTC() {
 
     try {
       await loadIceServers();
-      const { noiseSuppression, selectedAudioInput, selectedVideoInput, facingMode } =
+      const { noiseSuppression, selectedAudioInput, selectedVideoInput } =
         useCallStore.getState();
+      // Always answer every incoming video call with the front camera ("user")
+      useCallStore.getState().setControlState({ facingMode: "user" });
       await getLocalMedia({
         callType: incoming.callType,
         audioDeviceId: selectedAudioInput,
         videoDeviceId: selectedVideoInput,
-        facingMode,
+        facingMode: "user",
         noiseSuppression,
       });
     } catch {

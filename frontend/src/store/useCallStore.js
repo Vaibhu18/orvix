@@ -24,6 +24,7 @@ export const useCallStore = create((set, get) => ({
   */
   incomingCall: null,
   minimized: false,
+  callViewMode: "popup", // "popup" | "maximized" | "minimized"
 
   // Media streams & tracks
   localStream: null,
@@ -77,7 +78,10 @@ export const useCallStore = create((set, get) => ({
     set((state) => ({
       activeCall: state.activeCall ? { ...state.activeCall, ...patch } : null,
     })),
-  setMinimized: (minimized) => set({ minimized }),
+  setMinimized: (minimized) =>
+    set({ minimized, callViewMode: minimized ? "minimized" : "popup" }),
+  setCallViewMode: (callViewMode) =>
+    set({ callViewMode, minimized: callViewMode === "minimized" }),
   setLocalStream: (localStream) => set({ localStream }),
   setScreenStream: (screenStream) => set({ screenStream }),
   setRemoteStream: (userId, stream) =>
@@ -102,6 +106,7 @@ export const useCallStore = create((set, get) => ({
       activeCall: null,
       incomingCall: null,
       minimized: false,
+      callViewMode: "popup",
       localStream: null,
       screenStream: null,
       remoteStreams: {},
@@ -110,5 +115,6 @@ export const useCallStore = create((set, get) => ({
       videoEnabled: true,
       screenSharing: false,
       networkQuality: "good",
+      facingMode: "user",
     }),
 }));

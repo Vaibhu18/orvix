@@ -111,6 +111,7 @@ export function MessageBubble({
   const longPressTimer = useRef(null);
   const reactContainerRef = useRef(null);
   const reactPopoverRef = useRef(null);
+  const skipFocusRestoreRef = useRef(false);
 
   const openQuickReact = () => {
     setPopoverPos(computePopoverPos(reactContainerRef.current, 296, 48));
@@ -324,10 +325,24 @@ export function MessageBubble({
               <BsChevronDown className="size-3.5" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align={isMine ? "end" : "start"} className="min-w-[175px]">
+          <DropdownMenuContent
+            align={isMine ? "end" : "start"}
+            className="min-w-[175px]"
+            onCloseAutoFocus={(e) => {
+              if (skipFocusRestoreRef.current) {
+                e.preventDefault();
+                skipFocusRestoreRef.current = false;
+              }
+            }}
+          >
             {!message.isDeletedForEveryone && (
               <>
-                <DropdownMenuItem onClick={() => setReplyingTo(message)}>
+                <DropdownMenuItem
+                  onClick={() => {
+                    skipFocusRestoreRef.current = true;
+                    setReplyingTo(message);
+                  }}
+                >
                   <BsReply className="size-4" /> Reply
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => openQuickReact()}>
@@ -355,7 +370,12 @@ export function MessageBubble({
                   )}
                 </DropdownMenuItem>
                 {canEdit && (
-                  <DropdownMenuItem onClick={() => setEditingMessage(message)}>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      skipFocusRestoreRef.current = true;
+                      setEditingMessage(message);
+                    }}
+                  >
                     <IoPencilOutline className="size-4" /> Edit
                   </DropdownMenuItem>
                 )}

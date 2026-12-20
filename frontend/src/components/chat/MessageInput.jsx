@@ -52,17 +52,34 @@ export function MessageInput({ conversation }) {
   const recorder = useVoiceRecorder();
   const isMobile = useIsMobile();
 
+  const focusInput = () => {
+    const doFocus = () => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      const len = el.value.length;
+      try {
+        el.setSelectionRange(len, len);
+      } catch {
+        // ignore
+      }
+    };
+    doFocus();
+    requestAnimationFrame(doFocus);
+    setTimeout(doFocus, 60);
+  };
+
   useEffect(() => {
     if (editingMessage) {
       setText(editingMessage.text || "");
-      inputRef.current?.focus();
-    } else if (!editingMessage && !replyingTo) {
-      // keep user text
+      focusInput();
     }
   }, [editingMessage]);
 
   useEffect(() => {
-    if (replyingTo) inputRef.current?.focus();
+    if (replyingTo) {
+      focusInput();
+    }
   }, [replyingTo]);
 
   // Auto-expand textarea up to exactly 10 lines, then scroll internally
@@ -142,34 +159,47 @@ export function MessageInput({ conversation }) {
   const handleSubmit = async (e) => {
     e?.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || !conversation?._id || sending) return;
+    if (!trimmed || !conversation?._id) return;
 
     emitTyping(false);
     setEmojiOpen(false);
-    setSending(true);
 
-    try {
-      if (editingMessage) {
+    if (editingMessage) {
+      if (sending) return;
+      setSending(true);
+      try {
         const { data } = await api.patch(`/messages/${editingMessage._id}/edit`, {
           text: trimmed,
         });
         useChatStore.getState().updateMessage(data.message);
+        setText("");
+        clearComposerState();
         toast.success("Message edited");
-      } else {
-        await sendMessage({
-          conversationId: conversation._id,
-          text: trimmed,
-          replyTo: replyingTo?._id || null,
-        });
+      } catch (err) {
+        toast.error(err.userMessage || "Failed to edit message");
+      } finally {
+        setSending(false);
+        focusInput();
       }
-      setText("");
-      clearComposerState();
-    } catch (err) {
-      toast.error(err.userMessage || "Failed to send message");
-    } finally {
-      setSending(false);
-      inputRef.current?.focus();
+      return;
     }
+
+    // Instant optimistic send — clear input & show bubble immediately (0ms feel!)
+    const replySnapshot = replyingTo || null;
+    setText("");
+    clearComposerState();
+    focusInput();
+
+    useChatStore
+      .getState()
+      .sendTextMessageOptimistic({
+        conversationId: conversation._id,
+        text: trimmed,
+        replyTo: replySnapshot,
+      })
+      .catch((err) => {
+        toast.error(err.userMessage || "Failed to send message");
+      });
   };
 
   const handleKeyDown = (e) => {

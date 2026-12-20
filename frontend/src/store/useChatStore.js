@@ -120,6 +120,71 @@ export const useChatStore = create((set, get) => ({
     return msg;
   },
 
+  sendTextMessageOptimistic: async ({ conversationId, text, replyTo = null }) => {
+    const me = useAuthStore.getState().user;
+    const clientTempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const nowIso = new Date().toISOString();
+
+    const optimisticMsg = {
+      _id: clientTempId,
+      clientTempId,
+      conversationId,
+      senderId: me ? { _id: me._id, name: me.name, avatar: me.avatar, email: me.email } : "",
+      type: "text",
+      text,
+      replyTo: replyTo || null,
+      reactions: [],
+      starredBy: [],
+      deliveredTo: [],
+      readBy: [],
+      viewedBy: [],
+      status: "sending",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    // Show immediately in UI (0ms delay!)
+    set((state) => {
+      const existingList = state.messagesByConv[conversationId] || [];
+      const nextConvs = state.conversations.map((c) =>
+        c._id === conversationId
+          ? { ...c, lastMessage: optimisticMsg, lastMessageAt: nowIso }
+          : c
+      );
+      nextConvs.sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
+      return {
+        messagesByConv: {
+          ...state.messagesByConv,
+          [conversationId]: [...existingList, optimisticMsg],
+        },
+        conversations: nextConvs,
+      };
+    });
+
+    try {
+      const { data } = await api.post("/messages", {
+        conversationId,
+        text,
+        replyTo: replyTo?._id || replyTo || null,
+        clientTempId,
+      });
+      get().receiveNewMessage(data.message);
+      return data.message;
+    } catch (err) {
+      // Remove failed optimistic message so user knows it didn't send
+      set((state) => {
+        const list = state.messagesByConv[conversationId] || [];
+        return {
+          messagesByConv: {
+            ...state.messagesByConv,
+            [conversationId]: list.filter((m) => m.clientTempId !== clientTempId && m._id !== clientTempId),
+          },
+        };
+      });
+      throw err;
+    }
+  },
+
   receiveNewMessage: (msg) => {
     if (!msg?.conversationId) return;
     const cid = (msg.conversationId._id || msg.conversationId).toString();
@@ -130,14 +195,31 @@ export const useChatStore = create((set, get) => ({
 
     set((state) => {
       const existingList = state.messagesByConv[cid] || [];
-      const alreadyExists = existingList.some((m) => m._id === msg._id);
-      const nextList = alreadyExists ? existingList : [...existingList, msg];
+      const alreadyExistsById = existingList.some((m) => m._id === msg._id);
+      const tempIdx = msg.clientTempId
+        ? existingList.findIndex((m) => m.clientTempId === msg.clientTempId || m._id === msg.clientTempId)
+        : -1;
+
+      let nextList;
+      if (alreadyExistsById) {
+        // Replace if needed to ensure latest server state
+        nextList = existingList.map((m) => (m._id === msg._id ? { ...m, ...msg } : m));
+        if (tempIdx >= 0) {
+          nextList = nextList.filter((_, idx) => idx !== tempIdx);
+        }
+      } else if (tempIdx >= 0) {
+        // Seamlessly swap optimistic bubble with the real MongoDB message (no duplicate!)
+        nextList = existingList.map((m, idx) => (idx === tempIdx ? msg : m));
+      } else {
+        nextList = [...existingList, msg];
+      }
 
       const convIdx = state.conversations.findIndex((c) => c._id === cid);
       let nextConvs = [...state.conversations];
       if (convIdx >= 0) {
         const currentConv = nextConvs[convIdx];
-        const incrementUnread = !alreadyExists && !isMine && !isActive && msg.type !== "system";
+        const isBrandNew = !alreadyExistsById && tempIdx < 0;
+        const incrementUnread = isBrandNew && !isMine && !isActive && msg.type !== "system";
         nextConvs[convIdx] = {
           ...currentConv,
           lastMessage: msg,
