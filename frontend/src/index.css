@@ -1,0 +1,437 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Segoe UI", "Helvetica Neue", Helvetica, "Lucida Grande", Arial, "Ubuntu", "Cantarell", "Fira Sans", sans-serif;
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+
+  /* Orvix semantic tokens */
+  --color-wa-teal: var(--orvix-primary);
+  --color-wa-teal-dark: var(--purple-dark);
+  --color-wa-teal-hover: var(--orvix-accent);
+  --color-wa-blue-tick: #38bdf8;
+  --color-orvix-primary: #0088f8;
+  --color-orvix-secondary: #7818f8;
+  --color-orvix-purple-dark: #5008c8;
+  --color-orvix-accent: #a000f0;
+  --color-wa-app-bg: var(--wa-app-bg);
+  --color-wa-rail: var(--wa-rail);
+  --color-wa-panel: var(--wa-panel);
+  --color-wa-header: var(--wa-header);
+  --color-wa-search: var(--wa-search);
+  --color-wa-hover: var(--wa-hover);
+  --color-wa-active: var(--wa-active);
+  --color-wa-border: var(--wa-border);
+  --color-wa-text: var(--wa-text);
+  --color-wa-text-secondary: var(--wa-text-secondary);
+  --color-wa-icon: var(--wa-icon);
+  --color-wa-chat-bg: var(--wa-chat-bg);
+  --color-wa-bubble-out: var(--wa-bubble-out);
+  --color-wa-bubble-in: var(--wa-bubble-in);
+  --color-wa-bubble-meta: var(--wa-bubble-meta);
+  --color-wa-input-bg: var(--wa-input-bg);
+  --color-wa-system-bg: var(--wa-system-bg);
+  --color-wa-chip-bg: var(--wa-chip-bg);
+  --color-wa-chip-active-bg: var(--wa-chip-active-bg);
+  --color-wa-chip-active-text: var(--wa-chip-active-text);
+  --color-wa-danger: #ea0038;
+  --color-wa-unread: var(--wa-unread);
+}
+
+:root {
+  --radius: 0.5rem;
+  /* Brand palette */
+  --primary: #0088f8;
+  --orvix-primary: #0088f8;
+  --secondary: #7818f8;
+  --purple-dark: #5008c8;
+  --accent: #a000f0;
+  --orvix-accent: #a000f0;
+  --orvix-gradient: linear-gradient(110deg, #0088f8 0%, #2040f0 45%, #7818f8 100%);
+  --surface: #f5f3ff;
+  --text-primary: #11102b;
+  --text-secondary: #77758a;
+
+  --background: #ffffff;
+  --foreground: #11102b;
+  --card: #ffffff;
+  --card-foreground: #11102b;
+  --popover: #ffffff;
+  --popover-foreground: #11102b;
+  --primary-foreground: #ffffff;
+  --secondary-foreground: #ffffff;
+  --muted: #f5f3ff;
+  --muted-foreground: #77758a;
+  --accent-foreground: #ffffff;
+  --destructive: #ea0038;
+  --border: #e5e0fa;
+  --input: #dcd6f7;
+  --ring: #0088f8;
+
+  /* Orvix Light Theme */
+  --wa-app-bg: #f5f3ff;
+  --wa-rail: #f5f3ff;
+  --wa-panel: #ffffff;
+  --wa-header: #ffffff;
+  --wa-search: #f5f3ff;
+  --wa-hover: #f5f3ff;
+  --wa-active: #ede9fe;
+  --wa-border: #e5e0fa;
+  --wa-text: #11102b;
+  --wa-text-secondary: #77758a;
+  --wa-icon: #5c5876;
+  --wa-chat-bg: #f5f3ff;
+  --wa-bubble-out: #e9e6ff;
+  --wa-bubble-in: #ffffff;
+  --wa-bubble-meta: #77758a;
+  --wa-input-bg: #ffffff;
+  --wa-system-bg: rgba(255, 255, 255, 0.90);
+  --wa-chip-bg: #f5f3ff;
+  --wa-chip-active-bg: #ede9fe;
+  --wa-chip-active-text: #5008c8;
+  --wa-unread: #0088f8;
+  --wa-doodle-opacity: 0.48;
+  --wa-doodle-stroke: #b8b0d8;
+}
+
+.dark {
+  --primary: #0088f8;
+  --orvix-primary: #0088f8;
+  --secondary: #7818f8;
+  --purple-dark: #5008c8;
+  --accent: #a000f0;
+  --orvix-accent: #a000f0;
+  --orvix-gradient: linear-gradient(110deg, #0088f8 0%, #2040f0 45%, #7818f8 100%);
+  --surface: #18181b;
+  --text-primary: #f4f4f5;
+  --text-secondary: #8f9099;
+
+  --background: #0d0d10;
+  --foreground: #f4f4f5;
+  --card: #16161b;
+  --card-foreground: #f4f4f5;
+  --popover: #1b1b21;
+  --popover-foreground: #f4f4f5;
+  --primary-foreground: #ffffff;
+  --secondary-foreground: #ffffff;
+  --muted: #18181d;
+  --muted-foreground: #8f9099;
+  --accent-foreground: #ffffff;
+  --destructive: #f15c6d;
+  --border: rgba(255, 255, 255, 0.08);
+  --input: #1b1b21;
+  --ring: #0088f8;
+
+  /* Orvix Sleek Neutral Obsidian Dark Theme */
+  --wa-app-bg: #09090b;
+  --wa-rail: #111114;
+  --wa-panel: #0d0d10;
+  --wa-header: #111114;
+  --wa-search: #1a1a1f;
+  --wa-hover: rgba(255, 255, 255, 0.05);
+  --wa-active: #1d1d24;
+  --wa-border: rgba(255, 255, 255, 0.075);
+  --wa-text: #f4f4f5;
+  --wa-text-secondary: #8f9099;
+  --wa-icon: #a8aab3;
+  --wa-chat-bg: #0c0c0f;
+  --wa-bubble-out: #173a63;
+  --wa-bubble-in: #1c1c22;
+  --wa-bubble-meta: rgba(244, 244, 245, 0.58);
+  --wa-input-bg: #1b1b21;
+  --wa-system-bg: rgba(26, 26, 32, 0.88);
+  --wa-chip-bg: #1a1a1f;
+  --wa-chip-active-bg: rgba(0, 136, 248, 0.16);
+  --wa-chip-active-text: #60b4ff;
+  --wa-unread: #0088f8;
+  --wa-doodle-opacity: 1;
+  --wa-doodle-stroke: #8696a0;
+}
+
+/* Signature Orvix gradient utility */
+.orvix-gradient {
+  background: linear-gradient(110deg, #0088f8 0%, #2040f0 45%, #7818f8 100%);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: var(--wa-app-bg);
+    color: var(--wa-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Custom Light & Dark Chat Wallpapers */
+.wa-chat-wallpaper {
+  background-color: var(--wa-chat-bg);
+  position: relative;
+  isolation: isolate;
+}
+
+.wa-chat-wallpaper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url("/wallpaper-light.jpg");
+  background-repeat: repeat;
+  background-size: 390px auto;
+  background-position: top center;
+  opacity: 0.45;
+  mix-blend-mode: multiply;
+}
+
+.dark .wa-chat-wallpaper {
+  background: #0c0c0f;
+}
+
+.dark .wa-chat-wallpaper::before {
+  background-image: url("/wallpaper-dark.png");
+  background-repeat: repeat;
+  background-size: 400px auto;
+  background-position: top center;
+  mix-blend-mode: screen;
+  opacity: 0.065;
+  filter: none;
+}
+
+/* Clean, refined dark-mode bubbles (solid seamless fill matching tails) */
+.dark .wa-bubble-elevated-out {
+  background: #173a63;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+.dark .wa-bubble-elevated-in {
+  background: #1c1c22;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.dark .wa-tail-out::after {
+  background: #173a63;
+}
+
+.dark .wa-tail-in::before {
+  background: #1c1c22;
+}
+
+.dark .wa-empty-pane {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(0, 136, 248, 0.07), transparent 48%),
+    #0d0d10;
+}
+
+/* Orvix slim scrollbar */
+.wa-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.wa-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.wa-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(119, 117, 138, 0.35);
+  border-radius: 3px;
+}
+.wa-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(119, 117, 138, 0.55);
+}
+
+/* Smooth curved message bubble tails */
+.wa-tail-out {
+  position: relative;
+}
+.wa-tail-out::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -7px;
+  width: 8px;
+  height: 12px;
+  background: var(--wa-bubble-out);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M0 0h6.8c1 0 1.4 1.2.7 1.9L0 12V0z' fill='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M0 0h6.8c1 0 1.4 1.2.7 1.9L0 12V0z' fill='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+.wa-tail-in {
+  position: relative;
+}
+.wa-tail-in::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -7px;
+  width: 8px;
+  height: 12px;
+  background: var(--wa-bubble-in);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M8 0H1.2C.2 0-.2 1.2.5 1.9L8 12V0z' fill='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M8 0H1.2C.2 0-.2 1.2.5 1.9L8 12V0z' fill='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+/* Highlight pulse when scrolling to a replied/searched message */
+@keyframes wa-highlight-pulse {
+  0% {
+    background-color: rgba(120, 24, 248, 0.32);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+.wa-highlight-flash {
+  animation: wa-highlight-pulse 1.6s ease-out;
+  border-radius: 6px;
+}
+
+/* Call avatar pulsing ring */
+@keyframes wa-ring-pulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+.wa-ring-pulse {
+  animation: wa-ring-pulse 2s infinite cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+
+/* Mobile safe area support */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Orvix Web Emoji Picker styling */
+aside.EmojiPickerReact.epr-main {
+  --epr-bg-color: var(--wa-panel);
+  --epr-dark-bg-color: #18181d;
+  --epr-picker-border-color: var(--wa-border);
+  --epr-dark-picker-border-color: rgba(255, 255, 255, 0.10);
+  --epr-picker-border-radius: 14px;
+  --epr-text-color: var(--wa-text);
+  --epr-dark-text-color: #f4f4f5;
+  --epr-hover-bg-color: var(--wa-hover);
+  --epr-dark-hover-bg-color: #24242b;
+  --epr-focus-bg-color: var(--wa-active);
+  --epr-dark-focus-bg-color: #24242b;
+  --epr-highlight-color: #0088f8;
+  --epr-dark-highlight-color: #0088f8;
+  --epr-category-icon-active-color: #f4f4f5;
+  --epr-dark-category-icon-active-color: #f4f4f5;
+  --epr-category-icon-inactive-color: var(--wa-icon);
+  --epr-dark-category-icon-inactive-color: #8f9099;
+  --epr-category-label-bg-color: var(--wa-panel);
+  --epr-dark-category-label-bg-color: #18181d;
+  --epr-category-label-text-color: var(--wa-text-secondary);
+  --epr-category-label-height: 36px;
+  --epr-category-label-padding: 0 14px;
+  --epr-search-input-bg-color: var(--wa-search);
+  --epr-dark-search-input-bg-color: #24242b;
+  --epr-dark-search-input-bg-color-active: #24242b;
+  --epr-search-input-border-radius: 9999px;
+  --epr-search-input-height: 38px;
+  --epr-search-border-color: transparent;
+  --epr-search-border-color-active: transparent;
+  --epr-search-input-placeholder-color: var(--wa-text-secondary);
+  --epr-search-input-text-color: var(--wa-text);
+  --epr-emoji-size: 28px;
+  --epr-emoji-padding: 5px;
+  --epr-horizontal-padding: 12px;
+  --epr-header-padding: 8px 12px 10px;
+  border: 1px solid var(--wa-border);
+  box-shadow: 0 12px 32px rgba(17, 16, 43, 0.25);
+}
+
+aside.EmojiPickerReact.epr-main .epr-header {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+}
+
+aside.EmojiPickerReact.epr-main .epr-header > div:first-child {
+  padding: 0 12px 10px;
+}
+
+aside.EmojiPickerReact.epr-main .epr-category-nav {
+  padding: 8px 10px 4px;
+  border-bottom: 1px solid var(--wa-border);
+}
+
+aside.EmojiPickerReact.epr-main .epr-cat-btn {
+  position: relative;
+  border-radius: 0;
+  padding-bottom: 6px;
+}
+
+aside.EmojiPickerReact.epr-main .epr-cat-btn.epr-active::after {
+  content: "";
+  position: absolute;
+  left: 15%;
+  right: 15%;
+  bottom: -4px;
+  height: 3px;
+  border-radius: 9999px;
+  background: linear-gradient(110deg, #0088f8 0%, #2040f0 45%, #7818f8 100%);
+}
+
+:not(.dark) aside.EmojiPickerReact.epr-main {
+  --epr-category-icon-active-color: #11102b;
+}
+
+aside.EmojiPickerReact.epr-main .epr-emoji-category-label {
+  font-size: 13px;
+  font-weight: 500;
+  backdrop-filter: none;
+}
+
+aside.EmojiPickerReact.epr-main .epr-body::-webkit-scrollbar {
+  width: 6px;
+}
+aside.EmojiPickerReact.epr-main .epr-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+aside.EmojiPickerReact.epr-main .epr-body::-webkit-scrollbar-thumb {
+  background: rgba(119, 117, 138, 0.35);
+  border-radius: 3px;
+}

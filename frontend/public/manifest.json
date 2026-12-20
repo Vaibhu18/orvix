@@ -1,0 +1,22 @@
+{
+  "name": "Orvix",
+  "short_name": "Orvix",
+  "description": "Fast, real-time messaging with voice notes, view-once media, status updates, and HD WebRTC calling.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D0D10",
+  "theme_color": "#0088F8",
+  "icons": [
+    {
+      "src": "/orvix-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/orvix-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
