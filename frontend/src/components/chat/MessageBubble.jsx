@@ -255,27 +255,49 @@ export function MessageBubble({
     !message.isForwarded &&
     !(isGroup && !isMine && showTail);
 
+  const hasInlineTextMeta = Boolean(
+    !message.isDeletedForEveryone && !message.isViewOnce && message.text
+  );
+
+  const metaContent = (
+    <>
+      {isStarred && !message.isDeletedForEveryone && <BsStarFill className="size-2.5 shrink-0" />}
+      {message.isEdited && !message.isDeletedForEveryone && <span>Edited</span>}
+      <span>{formatMessageTime(message.createdAt)}</span>
+      {isMine && !message.isDeletedForEveryone && (
+        <MessageTicks
+          status={message.status}
+          className={
+            isMediaOnly && message.type === "image" && message.status !== "read"
+              ? "text-white/90"
+              : undefined
+          }
+        />
+      )}
+    </>
+  );
+
   return (
     <div
       id={`msg-${message._id}`}
       className={cn(
-        "group relative flex w-full px-3 md:px-[6%] transition-colors",
-        showTail ? "mt-2" : "mt-0.5",
+        "group relative flex w-full px-3 md:px-[5%] lg:px-[7%] transition-colors",
+        showTail ? "mt-2.5" : "mt-[3px]",
         isMine ? "justify-end" : "justify-start",
         isHighlighted && "wa-highlight-flash",
         reactionEntries.length > 0 && "mb-3.5"
       )}
     >
-      {/* Quick reaction button on desktop hover */}
-      {!message.isDeletedForEveryone && (
-        <div
-          className={cn(
-            "hidden md:flex items-center gap-0.5 self-center mx-1.5 opacity-0 transition-opacity group-hover:opacity-100",
-            isMine ? "order-first" : "order-last",
-            (quickReactOpen || fullEmojiOpen) && "opacity-100"
-          )}
-        >
-          <div ref={reactContainerRef} className="relative">
+      {/* Outside hover action controls (emoji reaction + options menu) */}
+      <div
+        className={cn(
+          "flex items-center gap-1 self-center max-md:w-0 max-md:overflow-visible max-md:mx-0 md:mx-1.5 md:opacity-0 transition-opacity md:group-hover:opacity-100",
+          isMine ? "order-first flex-row-reverse" : "order-last flex-row",
+          (quickReactOpen || fullEmojiOpen || menuOpen) && "md:opacity-100"
+        )}
+      >
+        {!message.isDeletedForEveryone && (
+          <div ref={reactContainerRef} className="relative hidden md:block">
             <button
               type="button"
               onClick={() => {
@@ -286,39 +308,21 @@ export function MessageBubble({
                   openQuickReact();
                 }
               }}
-              className="flex size-7 items-center justify-center rounded-full bg-wa-panel/90 text-wa-icon shadow-sm hover:text-wa-text cursor-pointer"
+              className="flex size-7 items-center justify-center rounded-full bg-wa-panel/90 text-wa-icon shadow-sm ring-1 ring-black/5 dark:ring-white/[0.06] transition hover:bg-wa-panel hover:text-wa-text cursor-pointer"
               title="React"
             >
               <BsEmojiSmile className="size-4" />
             </button>
           </div>
-        </div>
-      )}
-
-      {/* Bubble */}
-      <div
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        onTouchMove={handleTouchEnd}
-        className={cn(
-          "relative max-w-[85%] md:max-w-[65%] rounded-[12px] text-wa-text shadow-[0_1px_2px_rgba(11,20,26,0.14)]",
-          isMediaOnly ? "p-[3px]" : "px-2.5 py-1.5",
-          isMine ? "bg-wa-bubble-out wa-bubble-elevated-out" : "bg-wa-bubble-in wa-bubble-elevated-in",
-          showTail && (isMine ? "rounded-tr-[2px] wa-tail-out" : "rounded-tl-[2px] wa-tail-in")
         )}
-      >
-        {/* Hover chevron menu */}
+
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               className={cn(
-                "absolute right-1.5 top-1.5 z-10 flex size-6 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100 cursor-pointer",
-                isMediaOnly
-                  ? "bg-black/45 text-white backdrop-blur-sm"
-                  : isMine
-                  ? "bg-wa-bubble-out/90 text-wa-icon dark:bg-[#173a63]/90"
-                  : "bg-wa-bubble-in/90 text-wa-icon dark:bg-[#1c1c22]/90"
+                "flex items-center justify-center rounded-full bg-wa-panel/90 text-wa-icon shadow-sm ring-1 ring-black/5 dark:ring-white/[0.06] transition hover:bg-wa-panel hover:text-wa-text cursor-pointer",
+                "max-md:size-0 max-md:opacity-0 max-md:pointer-events-none md:size-7"
               )}
               title="Message options"
             >
@@ -392,10 +396,24 @@ export function MessageBubble({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+      </div>
+
+      {/* Bubble */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchMove={handleTouchEnd}
+        className={cn(
+          "relative max-w-[85%] md:max-w-[65%] rounded-[12px] text-wa-text shadow-[0_1px_2px_rgba(11,20,26,0.14)]",
+          isMediaOnly ? "p-[3px]" : "px-2.5 py-[6px]",
+          isMine ? "bg-wa-bubble-out wa-bubble-elevated-out" : "bg-wa-bubble-in wa-bubble-elevated-in",
+          showTail && (isMine ? "rounded-tr-none wa-tail-out" : "rounded-tl-none wa-tail-in")
+        )}
+      >
 
         {/* Sender name in group chat */}
         {isGroup && !isMine && showTail && !message.isDeletedForEveryone && (
-          <p className="mb-0.5 pr-5 text-[12.5px] font-semibold text-wa-teal">
+          <p className="mb-0.5 text-[12.5px] font-semibold text-wa-teal">
             {message.senderId?.name || "Member"}
           </p>
         )}
@@ -466,49 +484,59 @@ export function MessageBubble({
 
         {/* Body */}
         {message.isDeletedForEveryone ? (
-          <div className="flex items-center gap-1.5 pr-12 text-[13.5px] italic text-wa-bubble-meta">
-            <MdBlock className="size-4 shrink-0" />
-            <span>
-              {isMine ? "You deleted this message" : "This message was deleted"}
-            </span>
+          <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
+            <div className="flex items-center gap-1.5 text-[13.5px] italic text-wa-bubble-meta">
+              <MdBlock className="size-4 shrink-0" />
+              <span>
+                {isMine ? "You deleted this message" : "This message was deleted"}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 whitespace-nowrap text-[11px] leading-none text-wa-bubble-meta select-none pb-[1px]">
+              {metaContent}
+            </div>
           </div>
         ) : message.isViewOnce ? (
-          <button
-            type="button"
-            disabled={isMine || isViewOnceOpenedByMe}
-            onClick={() => !isMine && !isViewOnceOpenedByMe && setViewOnceTarget(message)}
-            className={cn(
-              "flex min-w-[170px] items-center gap-2.5 rounded-md py-1 pr-2 text-left",
-              !isMine && !isViewOnceOpenedByMe && "cursor-pointer hover:opacity-90"
-            )}
-          >
-            <span
+          <div className="flex items-end justify-between gap-3">
+            <button
+              type="button"
+              disabled={isMine || isViewOnceOpenedByMe}
+              onClick={() => !isMine && !isViewOnceOpenedByMe && setViewOnceTarget(message)}
               className={cn(
-                "flex size-6 shrink-0 items-center justify-center rounded-full border-2 text-xs",
-                isMine || isViewOnceOpenedByMe
-                  ? "border-dashed border-wa-bubble-meta text-wa-bubble-meta"
-                  : "border-wa-teal text-wa-teal"
+                "flex min-w-[140px] items-center gap-2.5 rounded-md py-0.5 text-left",
+                !isMine && !isViewOnceOpenedByMe && "cursor-pointer hover:opacity-90"
               )}
             >
-              {!isViewOnceOpenedByMe && <RiNumber1 className="size-3.5" />}
-            </span>
-            <span
-              className={cn(
-                "text-[14px]",
-                isViewOnceOpenedByMe ? "italic text-wa-bubble-meta" : "font-medium"
-              )}
-            >
-              {isMine
-                ? message.type === "video"
+              <span
+                className={cn(
+                  "flex size-6 shrink-0 items-center justify-center rounded-full border-2 text-xs",
+                  isMine || isViewOnceOpenedByMe
+                    ? "border-dashed border-wa-bubble-meta text-wa-bubble-meta"
+                    : "border-wa-teal text-wa-teal"
+                )}
+              >
+                {!isViewOnceOpenedByMe && <RiNumber1 className="size-3.5" />}
+              </span>
+              <span
+                className={cn(
+                  "text-[14px]",
+                  isViewOnceOpenedByMe ? "italic text-wa-bubble-meta" : "font-medium"
+                )}
+              >
+                {isMine
+                  ? message.type === "video"
+                    ? "Video"
+                    : "Photo"
+                  : isViewOnceOpenedByMe
+                  ? "Opened"
+                  : message.type === "video"
                   ? "Video"
-                  : "Photo"
-                : isViewOnceOpenedByMe
-                ? "Opened"
-                : message.type === "video"
-                ? "Video"
-                : "Photo"}
-            </span>
-          </button>
+                  : "Photo"}
+              </span>
+            </button>
+            <div className="flex items-center gap-1 whitespace-nowrap text-[11px] leading-none text-wa-bubble-meta select-none pb-[1px]">
+              {metaContent}
+            </div>
+          </div>
         ) : (
           <div className="space-y-1">
             {message.type === "image" && message.mediaUrl && (
@@ -578,34 +606,33 @@ export function MessageBubble({
               </a>
             )}
 
-            {message.text && <LinkPreviewText text={message.text} isMine={isMine} />}
+            {message.text && (
+              <LinkPreviewText
+                text={message.text}
+                isMine={isMine}
+                inlineMeta={hasInlineTextMeta ? metaContent : null}
+              />
+            )}
           </div>
         )}
 
         {/* Timestamp, Edited, Star, Ticks */}
-        <div
-          className={cn(
-            "flex items-center gap-1 text-[11px] leading-none select-none",
-            isMediaOnly && message.type === "image"
-              ? "absolute bottom-2 right-2.5 z-10 text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
-              : "float-right ml-2 mt-0.5 text-wa-bubble-meta",
-            isMediaOnly && message.type === "video" && "px-2 pb-1 pt-1"
-          )}
-        >
-          {isStarred && !message.isDeletedForEveryone && <BsStarFill className="size-2.5" />}
-          {message.isEdited && !message.isDeletedForEveryone && <span>Edited</span>}
-          <span>{formatMessageTime(message.createdAt)}</span>
-          {isMine && !message.isDeletedForEveryone && (
-            <MessageTicks
-              status={message.status}
-              className={
-                isMediaOnly && message.type === "image" && message.status !== "read"
-                  ? "text-white/90"
-                  : undefined
-              }
-            />
-          )}
-        </div>
+        {!message.isDeletedForEveryone && !message.isViewOnce && (
+          <div
+            className={cn(
+              "flex items-center gap-1 whitespace-nowrap text-[11px] leading-none select-none",
+              hasInlineTextMeta
+                ? "absolute bottom-[6px] right-[9px] text-wa-bubble-meta"
+                : isMediaOnly && message.type === "image"
+                ? "absolute bottom-2 right-2.5 z-10 text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
+                : isMediaOnly && message.type === "video"
+                ? "justify-end px-2 pb-1 pt-1 text-wa-bubble-meta"
+                : "mt-0.5 justify-end text-wa-bubble-meta"
+            )}
+          >
+            {metaContent}
+          </div>
+        )}
 
         {/* Aggregated emoji reaction pills */}
         {reactionEntries.length > 0 && !message.isDeletedForEveryone && (

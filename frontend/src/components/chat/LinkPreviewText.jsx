@@ -3,7 +3,7 @@ import { IoLinkOutline } from "react-icons/io5";
 
 const URL_REGEX = /(https?:\/\/[^\s<]+)/gi;
 
-export function LinkPreviewText({ text = "", isMine = false }) {
+export function LinkPreviewText({ text = "", isMine = false, inlineMeta = null }) {
   const parts = text.split(URL_REGEX);
   const firstUrl = parts.find((p) => /^https?:\/\//i.test(p));
 
@@ -39,7 +39,7 @@ export function LinkPreviewText({ text = "", isMine = false }) {
         </a>
       )}
 
-      <p className="whitespace-pre-wrap break-words text-[14.2px] leading-[19px]">
+      <p className="whitespace-pre-wrap break-words text-[14.2px] leading-[19.5px]">
         {parts.map((part, idx) =>
           /^https?:\/\//i.test(part) ? (
             <a
@@ -54,6 +54,14 @@ export function LinkPreviewText({ text = "", isMine = false }) {
           ) : (
             <React.Fragment key={idx}>{part}</React.Fragment>
           )
+        )}
+        {inlineMeta && (
+          <span
+            aria-hidden="true"
+            className="invisible inline-flex select-none items-center gap-1 whitespace-nowrap pl-2.5 align-bottom text-[11px] leading-none"
+          >
+            {inlineMeta}
+          </span>
         )}
       </p>
     </div>
