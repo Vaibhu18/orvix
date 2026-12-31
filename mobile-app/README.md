@@ -37,3 +37,12 @@ Install the generated APK on your Android phone, then start Metro with:
 npx expo start --dev-client
 ```
 Both **Video** and **Voice** calling will now work natively between mobile ↔ mobile and mobile ↔ web!
+
+## Over-The-Air (OTA) Auto-Updates
+The app is configured with `expo-updates` (`channel: preview`, `runtimeVersion: appVersion`) and a GitHub Actions workflow (`.github/workflows/eas-update.yml`).
+
+1. **One-time setup:**
+   - Create an access token at `expo.dev` → **Account settings** → **Access tokens**.
+   - Add it to GitHub repo **Settings → Secrets and variables → Actions** as `EXPO_TOKEN`.
+   - Rebuild and install the `preview` APK **once** so it includes `expo-updates` and the `preview` channel.
+2. **After that:** Every push to `main` touching `mobile-app/**` automatically publishes an OTA update to the `preview` channel. Users receive JS/UI/asset changes automatically the next time they reopen the app. *(Bump `"version"` in `app.json` and rebuild the APK whenever you add/change native modules, permissions, or plugins.)*
