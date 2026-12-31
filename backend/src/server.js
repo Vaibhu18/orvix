@@ -34,19 +34,31 @@ app.use(
 );
 app.use(compression());
 app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow non-browser health checks / curl / server-to-server requests
-      if (!origin) return callback(null, true);
-      const normalized = origin.replace(/\/+$/, "");
-      if (env.frontendOrigins.includes(normalized) || !env.isProd) {
-        return callback(null, true);
+  cors((req, callback) => {
+    const origin = req.headers.origin;
+    const host = (req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+    const normalized = origin ? origin.replace(/\/+$/, "") : "";
+    let isSameHost = false;
+    if (normalized && host) {
+      try {
+        isSameHost = new URL(normalized).host === host;
+      } catch {
+        isSameHost = false;
       }
-      return callback(new Error(`CORS blocked for origin: ${origin}`));
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    }
+
+    const allowed =
+      !origin ||
+      isSameHost ||
+      env.frontendOrigins.includes(normalized) ||
+      !env.isProd;
+
+    callback(allowed ? null : new Error(`CORS blocked for origin: ${origin}`), {
+      origin: allowed,
+      credentials: true,
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization"],
+    });
   })
 );
 app.use(express.json({ limit: "10mb" }));
