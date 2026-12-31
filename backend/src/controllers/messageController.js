@@ -6,6 +6,7 @@ import {
   deleteFromCloudinary,
   detectMediaCategory,
 } from "../utils/cloudinaryHelper.js";
+import { notifyNewMessage } from "../utils/pushNotifications.js";
 
 const EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -233,6 +234,9 @@ export async function sendMessage(req, res, next) {
         io.to(`user:${pid}`).emit("message:new", payload);
       });
     }
+
+    // Send push notifications to mobile devices (respects mutedChats)
+    notifyNewMessage({ conversation: conv, message: populated, sender: req.user }).catch(() => {});
 
     res.status(201).json({ message: populated });
   } catch (err) {
@@ -563,6 +567,7 @@ export async function forwardMessage(req, res, next) {
       if (io) {
         io.to(`conv:${conv._id}`).emit("message:new", populated);
       }
+      notifyNewMessage({ conversation: conv, message: populated, sender: req.user }).catch(() => {});
     }
 
     res.status(201).json({ messages: forwardedMessages });

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useCallback } from "react";
-import { PermissionsAndroid, Platform } from "react-native";
+import { PermissionsAndroid, Platform, Vibration } from "react-native";
 import { api } from "../services/api";
-import { getSocket } from "../services/socket";
+import { getSocket, connectSocket } from "../services/socket";
+import { consumePendingCallNotification } from "../services/notifications";
 import { useAuthStore } from "../store/useAuthStore";
 import { useCallStore } from "../store/useCallStore";
 import { toast } from "../store/useToastStore";
@@ -11,14 +12,39 @@ import {
   RTCIceCandidate,
   RTCSessionDescription,
   mediaDevices,
+  MediaStream,
   getFallbackIceServers,
 } from "../lib/webrtcNative";
+
+const RING_TIMEOUT_MS = 45_000;
 
 const VIDEO_PROFILES = {
   good: { maxBitrate: 1_500_000, maxFramerate: 30, scaleResolutionDownBy: 1 },
   fair: { maxBitrate: 600_000, maxFramerate: 24, scaleResolutionDownBy: 1.5 },
   poor: { maxBitrate: 220_000, maxFramerate: 15, scaleResolutionDownBy: 2.2 },
 };
+
+function uid(value) {
+  if (!value) return "";
+  return (value._id || value).toString();
+}
+
+function mergeParticipants(existing = [], additions = []) {
+  const map = new Map();
+  [...existing, ...additions].forEach((p) => {
+    const id = uid(p);
+    if (!id) return;
+    const prev = map.get(id) || {};
+    map.set(id, {
+      ...prev,
+      _id: id,
+      name: p.name || prev.name || "Participant",
+      avatar: p.avatar || prev.avatar || "",
+      email: p.email || prev.email || "",
+    });
+  });
+  return Array.from(map.values());
+}
 
 function tuneOpusSdp(sdp = "") {
   if (!sdp) return sdp;
@@ -99,20 +125,41 @@ async function requestMediaPermissions(callType) {
 }
 
 /**
- * Full React Native WebRTC calling hook (1-to-1 and mesh group calls).
- * Matches all backend Socket.IO signaling events in backend/src/socket/callHandlers.js.
- * Gracefully degrades inside Expo Go where react-native-webrtc is not linked.
+ * React Native WebRTC calling hook (1-to-1 and mesh group calls).
+ * - Safely degrades inside Expo Go (when react-native-webrtc native module is absent).
+ * - Re-binds Socket.IO signaling on reconnect/token change.
+ * - Merges Unified Plan tracks safely so remote video renders reliably on Android & iOS.
  */
 export function useWebRTC() {
   const user = useAuthStore((s) => s.user);
+  const token = useAuthStore((s) => s.token);
+  const myId = uid(user?._id);
+
   const peerConnectionsRef = useRef({});
+  const remoteTracksRef = useRef({}); // { [peerId]: MediaStreamTrack[] }
   const pendingCandidatesRef = useRef({});
   const disconnectTimersRef = useRef({});
+  const ringTimeoutRef = useRef(null);
   const prevNetStatsRef = useRef({});
   const statsIntervalRef = useRef(null);
   const currentQualityRef = useRef("good");
   const iceServersRef = useRef(getFallbackIceServers());
   const localStreamRef = useRef(null);
+
+  const stopVibration = useCallback(() => {
+    try {
+      Vibration.cancel();
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const clearRingTimeout = useCallback(() => {
+    if (ringTimeoutRef.current) {
+      clearTimeout(ringTimeoutRef.current);
+      ringTimeoutRef.current = null;
+    }
+  }, []);
 
   const loadIceServers = useCallback(async () => {
     try {
@@ -143,7 +190,7 @@ export function useWebRTC() {
 
       let worstQuality = "good";
       for (const [peerId, pc] of entries) {
-        if (pc.connectionState !== "connected") continue;
+        if (pc.connectionState !== "connected" && pc.iceConnectionState !== "connected") continue;
         try {
           const stats = await pc.getStats();
           let rttMs = 0;
@@ -200,6 +247,8 @@ export function useWebRTC() {
   }, []);
 
   const cleanupMediaAndPeers = useCallback(() => {
+    stopVibration();
+    clearRingTimeout();
     stopStatsMonitor();
     Object.values(disconnectTimersRef.current).forEach((t) => clearTimeout(t));
     disconnectTimersRef.current = {};
@@ -209,22 +258,30 @@ export function useWebRTC() {
         pc.ontrack = null;
         pc.onicecandidate = null;
         pc.onconnectionstatechange = null;
+        pc.oniceconnectionstatechange = null;
         pc.close();
       } catch {
         // ignore close errors
       }
     });
     peerConnectionsRef.current = {};
+    remoteTracksRef.current = {};
     pendingCandidatesRef.current = {};
 
     if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => t.stop());
+      localStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
       localStreamRef.current = null;
     }
 
     useCallStore.getState().resetCallState();
     useCallStore.getState().fetchCallLogs();
-  }, [stopStatsMonitor]);
+  }, [stopVibration, clearRingTimeout, stopStatsMonitor]);
 
   const getLocalMedia = useCallback(async ({ callType, facingMode = "user" }) => {
     if (!mediaDevices) {
@@ -248,15 +305,40 @@ export function useWebRTC() {
           : false,
     });
 
-    stream.getAudioTracks().forEach((t) => (t.enabled = true));
-    stream.getVideoTracks().forEach((t) => (t.enabled = true));
+    stream.getAudioTracks().forEach((t) => {
+      t.enabled = true;
+    });
+    stream.getVideoTracks().forEach((t) => {
+      t.enabled = true;
+    });
     localStreamRef.current = stream;
     useCallStore.getState().setLocalStream(stream);
     return stream;
   }, []);
 
+  const markPeerConnected = useCallback(
+    (peerId) => {
+      if (disconnectTimersRef.current[peerId]) {
+        clearTimeout(disconnectTimersRef.current[peerId]);
+        delete disconnectTimersRef.current[peerId];
+      }
+      stopVibration();
+      clearRingTimeout();
+      startStatsMonitor();
+      const active = useCallStore.getState().activeCall;
+      if (active && active.status !== "connected") {
+        useCallStore.getState().updateActiveCall({
+          status: "connected",
+          connectedAt: active.connectedAt || Date.now(),
+        });
+      }
+    },
+    [stopVibration, clearRingTimeout, startStatsMonitor]
+  );
+
   const createPeerConnection = useCallback(
-    (peerId, callId) => {
+    (peerIdRaw, callId) => {
+      const peerId = uid(peerIdRaw);
       if (peerConnectionsRef.current[peerId]) {
         return peerConnectionsRef.current[peerId];
       }
@@ -279,9 +361,32 @@ export function useWebRTC() {
       applySenderEncodings(pc, currentQualityRef.current);
 
       pc.ontrack = (event) => {
-        const [remoteStream] = event.streams || [];
-        if (remoteStream) {
-          useCallStore.getState().setRemoteStream(peerId, remoteStream);
+        const incomingTracks = [];
+        if (event.streams && event.streams[0]) {
+          event.streams[0].getTracks().forEach((t) => incomingTracks.push(t));
+        }
+        if (event.track) {
+          incomingTracks.push(event.track);
+        }
+
+        const existing = remoteTracksRef.current[peerId] || [];
+        const byId = new Map();
+        [...existing, ...incomingTracks].forEach((t) => {
+          if (t && t.id) byId.set(t.id, t);
+        });
+        const mergedTracks = Array.from(byId.values());
+        remoteTracksRef.current[peerId] = mergedTracks;
+
+        // Always construct a fresh MediaStream wrapper so React / RTCView updates when video arrives
+        let finalStream = null;
+        if (MediaStream && mergedTracks.length > 0) {
+          finalStream = new MediaStream(mergedTracks);
+        } else if (event.streams?.[0]) {
+          finalStream = event.streams[0];
+        }
+
+        if (finalStream) {
+          useCallStore.getState().setRemoteStream(peerId, finalStream);
         }
       };
 
@@ -295,44 +400,35 @@ export function useWebRTC() {
         }
       };
 
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "connected") {
-          if (disconnectTimersRef.current[peerId]) {
-            clearTimeout(disconnectTimersRef.current[peerId]);
-            delete disconnectTimersRef.current[peerId];
-          }
-          startStatsMonitor();
+      const handleState = (state) => {
+        if (state === "connected" || state === "completed") {
+          markPeerConnected(peerId);
           applySenderEncodings(pc, currentQualityRef.current);
-          const active = useCallStore.getState().activeCall;
-          if (active && active.status !== "connected") {
-            useCallStore.getState().updateActiveCall({
-              status: "connected",
-              connectedAt: Date.now(),
-            });
-          }
-        } else if (pc.connectionState === "disconnected") {
+        } else if (state === "disconnected") {
           if (!disconnectTimersRef.current[peerId]) {
             disconnectTimersRef.current[peerId] = setTimeout(() => {
               delete disconnectTimersRef.current[peerId];
-              if (
-                pc.connectionState === "disconnected" ||
-                pc.connectionState === "failed"
-              ) {
+              const cs = pc.connectionState || pc.iceConnectionState;
+              if (cs === "disconnected" || cs === "failed") {
                 pc.restartIce?.();
               }
             }, 4000);
           }
-        } else if (pc.connectionState === "failed") {
+        } else if (state === "failed") {
           pc.restartIce?.();
         }
       };
 
+      pc.onconnectionstatechange = () => handleState(pc.connectionState);
+      pc.oniceconnectionstatechange = () => handleState(pc.iceConnectionState);
+
       return pc;
     },
-    [startStatsMonitor]
+    [markPeerConnected]
   );
 
-  const flushPendingCandidates = useCallback(async (peerId, pc) => {
+  const flushPendingCandidates = useCallback(async (peerIdRaw, pc) => {
+    const peerId = uid(peerIdRaw);
     const queued = pendingCandidatesRef.current[peerId];
     if (!queued || queued.length === 0) return;
     pendingCandidatesRef.current[peerId] = [];
@@ -346,19 +442,33 @@ export function useWebRTC() {
   }, []);
 
   const createAndSendOffer = useCallback(
-    async (peerId, callId) => {
-      const pc = createPeerConnection(peerId, callId);
-      const rawOffer = await pc.createOffer();
-      const tunedOffer = {
-        type: rawOffer.type,
-        sdp: tuneOpusSdp(rawOffer.sdp),
-      };
-      await pc.setLocalDescription(tunedOffer);
-      getSocket()?.emit("webrtc:offer", {
-        callId,
-        targetUserId: peerId,
-        offer: pc.localDescription,
-      });
+    async (peerIdRaw, callId) => {
+      const peerId = uid(peerIdRaw);
+      try {
+        const pc = createPeerConnection(peerId, callId);
+        const callType = useCallStore.getState().activeCall?.callType || "voice";
+        const rawOffer = await pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: callType === "video",
+        });
+
+        try {
+          await pc.setLocalDescription({
+            type: rawOffer.type,
+            sdp: tuneOpusSdp(rawOffer.sdp),
+          });
+        } catch {
+          await pc.setLocalDescription(rawOffer);
+        }
+
+        getSocket()?.emit("webrtc:offer", {
+          callId,
+          targetUserId: peerId,
+          offer: pc.localDescription,
+        });
+      } catch (err) {
+        console.warn("[WebRTC] createAndSendOffer error:", err?.message || err);
+      }
     },
     [createPeerConnection]
   );
@@ -366,7 +476,7 @@ export function useWebRTC() {
   const ensureWebRTCLinked = useCallback(() => {
     if (!isWebRTCAvailable) {
       toast.info(
-        "Live voice/video calling needs the Orvix native dev build (EAS Build) — Expo Go doesn't include WebRTC."
+        "Live voice/video calling needs the Orvix native build (EAS preview APK) — Expo Go doesn't include WebRTC."
       );
       return false;
     }
@@ -396,11 +506,15 @@ export function useWebRTC() {
         return;
       }
 
-      const targets = (targetUsers || []).filter((u) => u && u._id !== user?._id);
+      const targets = mergeParticipants([], targetUsers || []).filter((u) => u._id !== myId);
       if (targets.length === 0) {
         cleanupMediaAndPeers();
         return;
       }
+
+      const meObj = user
+        ? { _id: myId, name: user.name, avatar: user.avatar || "", email: user.email || "" }
+        : null;
 
       socket.emit(
         "call:initiate",
@@ -408,7 +522,7 @@ export function useWebRTC() {
           targetUserIds: targets.map((t) => t._id),
           conversationId,
           callType,
-          isGroupCall: isGroupCall || targets.length > 1,
+          isGroupCall: Boolean(isGroupCall || targets.length > 1),
         },
         (res) => {
           if (res?.error) {
@@ -416,15 +530,24 @@ export function useWebRTC() {
             cleanupMediaAndPeers();
             return;
           }
+
+          const allParticipants = mergeParticipants(
+            res.participants || [],
+            meObj ? [meObj, ...targets] : targets
+          );
+
           useCallStore.getState().setActiveCall({
             callId: res.callId,
             conversationId,
             callType,
-            isGroupCall: isGroupCall || targets.length > 1,
+            isGroupCall: Boolean(isGroupCall || targets.length > 1),
             direction: "outgoing",
             status: "ringing",
+            caller: meObj,
             remoteUser: targets[0],
-            participants: targets,
+            participants: allParticipants,
+            joinedIds: meObj ? [myId] : [],
+            invitedIds: targets.map((t) => t._id),
             startedAt: Date.now(),
             connectedAt: null,
           });
@@ -432,15 +555,35 @@ export function useWebRTC() {
             audioEnabled: true,
             videoEnabled: callType === "video",
           });
+
+          clearRingTimeout();
+          ringTimeoutRef.current = setTimeout(() => {
+            const active = useCallStore.getState().activeCall;
+            if (active?.callId === res.callId && active.status !== "connected") {
+              toast.info("No answer.");
+              getSocket()?.emit("call:end", { callId: res.callId, status: "missed" });
+              cleanupMediaAndPeers();
+            }
+          }, RING_TIMEOUT_MS);
         }
       );
     },
-    [user?._id, ensureWebRTCLinked, loadIceServers, getLocalMedia, cleanupMediaAndPeers]
+    [
+      user,
+      myId,
+      ensureWebRTCLinked,
+      loadIceServers,
+      getLocalMedia,
+      cleanupMediaAndPeers,
+      clearRingTimeout,
+    ]
   );
 
   const acceptCall = useCallback(async () => {
     const incoming = useCallStore.getState().incomingCall;
     if (!incoming) return;
+    stopVibration();
+
     if (!ensureWebRTCLinked()) {
       getSocket()?.emit("call:decline", { callId: incoming.callId, reason: "declined" });
       useCallStore.getState().setIncomingCall(null);
@@ -458,15 +601,41 @@ export function useWebRTC() {
       return;
     }
 
+    const callerObj = {
+      _id: uid(incoming.caller),
+      name: incoming.caller?.name || "Caller",
+      avatar: incoming.caller?.avatar || "",
+      email: incoming.caller?.email || "",
+    };
+
+    const meObj = user
+      ? { _id: myId, name: user.name, avatar: user.avatar || "", email: user.email || "" }
+      : null;
+
+    const allParticipants = mergeParticipants(
+      incoming.participants || [],
+      meObj ? [callerObj, meObj] : [callerObj]
+    );
+
+    const joinedIds = Array.from(
+      new Set([...(incoming.joinedIds || [callerObj._id]).map(uid), myId].filter(Boolean))
+    );
+    const invitedIds = (incoming.invitedIds || [])
+      .map(uid)
+      .filter((id) => id && !joinedIds.includes(id));
+
     useCallStore.getState().setActiveCall({
       callId: incoming.callId,
       conversationId: incoming.conversationId,
       callType: incoming.callType,
-      isGroupCall: incoming.isGroupCall,
+      isGroupCall: Boolean(incoming.isGroupCall),
       direction: "incoming",
       status: "connected",
-      remoteUser: incoming.caller,
-      participants: incoming.participants || [incoming.caller],
+      caller: callerObj,
+      remoteUser: callerObj,
+      participants: allParticipants,
+      joinedIds,
+      invitedIds,
       startedAt: Date.now(),
       connectedAt: Date.now(),
     });
@@ -477,16 +646,17 @@ export function useWebRTC() {
     });
 
     getSocket()?.emit("call:accept", { callId: incoming.callId });
-  }, [ensureWebRTCLinked, loadIceServers, getLocalMedia]);
+  }, [user, myId, stopVibration, ensureWebRTCLinked, loadIceServers, getLocalMedia]);
 
   const declineCall = useCallback(() => {
     const incoming = useCallStore.getState().incomingCall;
+    stopVibration();
     if (incoming) {
       getSocket()?.emit("call:decline", { callId: incoming.callId, reason: "declined" });
       useCallStore.getState().setIncomingCall(null);
       useCallStore.getState().fetchCallLogs();
     }
-  }, []);
+  }, [stopVibration]);
 
   const endCall = useCallback(() => {
     const active = useCallStore.getState().activeCall;
@@ -537,14 +707,25 @@ export function useWebRTC() {
           return;
         }
         const camStream = await mediaDevices.getUserMedia({
-          video: { facingMode: "user" },
+          video: {
+            facingMode: "user",
+            width: { ideal: 1280, max: 1280 },
+            height: { ideal: 720, max: 720 },
+          },
         });
         const newTrack = camStream.getVideoTracks()[0];
         stream.addTrack(newTrack);
-        Object.values(peerConnectionsRef.current).forEach((pc) => {
-          pc.addTrack(newTrack, stream);
-        });
         useCallStore.getState().updateActiveCall({ callType: "video" });
+        useCallStore.getState().setLocalStream(
+          MediaStream ? new MediaStream(stream.getTracks()) : stream
+        );
+
+        // Add track to every peer connection AND renegotiate SDP so remote sees video!
+        const entries = Object.entries(peerConnectionsRef.current);
+        for (const [peerId, pc] of entries) {
+          pc.addTrack(newTrack, stream);
+          await createAndSendOffer(peerId, active.callId);
+        }
       } catch {
         toast.error("Camera unavailable.");
         return;
@@ -558,7 +739,7 @@ export function useWebRTC() {
       videoEnabled: next,
       screenSharing: false,
     });
-  }, []);
+  }, [createAndSendOffer]);
 
   const switchCamera = useCallback(() => {
     const videoTrack = localStreamRef.current?.getVideoTracks()[0];
@@ -577,14 +758,17 @@ export function useWebRTC() {
 
   const addParticipant = useCallback((targetUser) => {
     const active = useCallStore.getState().activeCall;
-    if (!active || !targetUser?._id) return;
+    const targetId = uid(targetUser);
+    if (!active || !targetId) return;
+
     getSocket()?.emit("call:add-participant", {
       callId: active.callId,
-      targetUserId: targetUser._id,
+      targetUserId: targetId,
     });
     useCallStore.getState().updateActiveCall({
       isGroupCall: true,
-      participants: [...(active.participants || []), targetUser],
+      participants: mergeParticipants(active.participants, [targetUser]),
+      invitedIds: Array.from(new Set([...(active.invitedIds || []), targetId])),
     });
     toast.success(`Calling ${targetUser.name}...`);
   }, []);
@@ -611,10 +795,29 @@ export function useWebRTC() {
     addParticipant,
   ]);
 
+  // Re-bind signaling listeners whenever user or auth token changes (and connect socket if needed)
   useEffect(() => {
-    if (!user) return;
-    const socket = getSocket();
+    if (!user || !token) return;
+    const socket = getSocket() || connectSocket(token);
     if (!socket) return;
+
+    const checkPendingNotificationCall = () => {
+      const pending = consumePendingCallNotification();
+      if (!pending?.callId) return;
+      socket.emit("call:get-active", { callId: pending.callId }, (res) => {
+        if (res?.active && res.call) {
+          useCallStore.getState().setIncomingCall(res.call);
+          if (pending.autoAccept) {
+            setTimeout(() => {
+              useCallStore.getState().handlers.acceptCall?.();
+            }, 200);
+          }
+        } else {
+          useCallStore.getState().setIncomingCall(null);
+          toast.info("Call already ended.");
+        }
+      });
+    };
 
     const onIncoming = (payload) => {
       if (useCallStore.getState().activeCall) {
@@ -622,59 +825,142 @@ export function useWebRTC() {
         return;
       }
       useCallStore.getState().setIncomingCall(payload);
+      try {
+        Vibration.vibrate([0, 600, 350, 600, 350, 600], true);
+      } catch {
+        // ignore
+      }
     };
 
-    const onAccepted = async ({ callId, userId: peerId, user: peerInfo }) => {
-      if (!isWebRTCAvailable) return;
+    const onAccepted = async ({
+      callId,
+      userId: peerIdRaw,
+      user: peerInfo,
+      participants,
+      joinedIds,
+      invitedIds,
+    }) => {
+      stopVibration();
+      clearRingTimeout();
       const active = useCallStore.getState().activeCall;
       if (!active || active.callId !== callId) return;
 
-      const exists = (active.participants || []).some((p) => p._id === peerId);
+      const peerId = uid(peerIdRaw);
       useCallStore.getState().updateActiveCall({
         status: "connected",
         connectedAt: active.connectedAt || Date.now(),
-        participants: exists
-          ? active.participants
-          : [...(active.participants || []), peerInfo],
+        participants: mergeParticipants(
+          participants || active.participants,
+          peerInfo ? [peerInfo] : []
+        ),
+        joinedIds: Array.from(
+          new Set([...(joinedIds || active.joinedIds || []).map(uid), peerId].filter(Boolean))
+        ),
+        invitedIds: (invitedIds || active.invitedIds || [])
+          .map(uid)
+          .filter((id) => id && id !== peerId),
       });
 
-      await createAndSendOffer(peerId, callId);
+      if (isWebRTCAvailable && peerId && peerId !== myId) {
+        await createAndSendOffer(peerId, callId);
+      }
+    };
+
+    const onParticipants = ({ callId, participants, joinedIds, invitedIds }) => {
+      const active = useCallStore.getState().activeCall;
+      if (!active || active.callId !== callId) return;
+      useCallStore.getState().updateActiveCall({
+        participants: mergeParticipants(active.participants, participants || []),
+        joinedIds: joinedIds ? joinedIds.map(uid) : active.joinedIds,
+        invitedIds: invitedIds ? invitedIds.map(uid) : active.invitedIds,
+      });
+    };
+
+    const onParticipantInvited = ({
+      callId,
+      targetUserId,
+      user: invitedUser,
+      participants,
+      joinedIds,
+      invitedIds,
+    }) => {
+      const active = useCallStore.getState().activeCall;
+      if (!active || active.callId !== callId) return;
+      useCallStore.getState().updateActiveCall({
+        isGroupCall: true,
+        participants: mergeParticipants(
+          participants || active.participants,
+          invitedUser ? [invitedUser] : []
+        ),
+        joinedIds: joinedIds ? joinedIds.map(uid) : active.joinedIds,
+        invitedIds: invitedIds
+          ? invitedIds.map(uid)
+          : Array.from(new Set([...(active.invitedIds || []), uid(targetUserId)])),
+      });
+    };
+
+    const onUserDeclined = ({ callId, userId: peerIdRaw }) => {
+      const active = useCallStore.getState().activeCall;
+      if (!active || active.callId !== callId) return;
+      const peerId = uid(peerIdRaw);
+      const userObj = (active.participants || []).find((p) => uid(p) === peerId);
+      if (userObj) toast.info(`${userObj.name} declined.`);
+      useCallStore.getState().updateActiveCall({
+        invitedIds: (active.invitedIds || []).filter((id) => uid(id) !== peerId),
+      });
     };
 
     const onOffer = async ({ callId, fromUserId, fromUser, offer }) => {
       if (!isWebRTCAvailable) return;
-      const pc = createPeerConnection(fromUserId, callId);
-      await pc.setRemoteDescription(new RTCSessionDescription(offer));
-      await flushPendingCandidates(fromUserId, pc);
-      const rawAnswer = await pc.createAnswer();
-      const tunedAnswer = {
-        type: rawAnswer.type,
-        sdp: tuneOpusSdp(rawAnswer.sdp),
-      };
-      await pc.setLocalDescription(tunedAnswer);
-      socket.emit("webrtc:answer", {
-        callId,
-        targetUserId: fromUserId,
-        answer: pc.localDescription,
-      });
+      const peerId = uid(fromUserId);
+      try {
+        const pc = createPeerConnection(peerId, callId);
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        await flushPendingCandidates(peerId, pc);
+        const rawAnswer = await pc.createAnswer();
 
-      const active = useCallStore.getState().activeCall;
-      if (active && fromUser && !active.participants?.some((p) => p._id === fromUserId)) {
-        useCallStore.getState().updateActiveCall({
-          participants: [...(active.participants || []), fromUser],
+        try {
+          await pc.setLocalDescription({
+            type: rawAnswer.type,
+            sdp: tuneOpusSdp(rawAnswer.sdp),
+          });
+        } catch {
+          await pc.setLocalDescription(rawAnswer);
+        }
+
+        socket.emit("webrtc:answer", {
+          callId,
+          targetUserId: peerId,
+          answer: pc.localDescription,
         });
+
+        const active = useCallStore.getState().activeCall;
+        if (active && fromUser) {
+          useCallStore.getState().updateActiveCall({
+            participants: mergeParticipants(active.participants, [fromUser]),
+            joinedIds: Array.from(new Set([...(active.joinedIds || []), peerId])),
+          });
+        }
+      } catch (err) {
+        console.warn("[WebRTC] onOffer error:", err?.message || err);
       }
     };
 
     const onAnswer = async ({ fromUserId, answer }) => {
-      const pc = peerConnectionsRef.current[fromUserId];
+      const peerId = uid(fromUserId);
+      const pc = peerConnectionsRef.current[peerId];
       if (!pc) return;
-      await pc.setRemoteDescription(new RTCSessionDescription(answer));
-      await flushPendingCandidates(fromUserId, pc);
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(answer));
+        await flushPendingCandidates(peerId, pc);
+      } catch (err) {
+        console.warn("[WebRTC] onAnswer error:", err?.message || err);
+      }
     };
 
     const onIceCandidate = async ({ fromUserId, candidate }) => {
-      const pc = peerConnectionsRef.current[fromUserId];
+      const peerId = uid(fromUserId);
+      const pc = peerConnectionsRef.current[peerId];
       if (pc && pc.remoteDescription) {
         try {
           await pc.addIceCandidate(new RTCIceCandidate(candidate));
@@ -682,10 +968,10 @@ export function useWebRTC() {
           // ignore stale candidate
         }
       } else {
-        if (!pendingCandidatesRef.current[fromUserId]) {
-          pendingCandidatesRef.current[fromUserId] = [];
+        if (!pendingCandidatesRef.current[peerId]) {
+          pendingCandidatesRef.current[peerId] = [];
         }
-        pendingCandidatesRef.current[fromUserId].push(candidate);
+        pendingCandidatesRef.current[peerId].push(candidate);
       }
     };
 
@@ -699,25 +985,43 @@ export function useWebRTC() {
       cleanupMediaAndPeers();
     };
 
-    const onUserLeft = ({ userId: peerId }) => {
+    const onUserLeft = ({ callId, userId: peerIdRaw }) => {
+      const peerId = uid(peerIdRaw);
       const pc = peerConnectionsRef.current[peerId];
       if (pc) {
-        pc.close();
+        try {
+          pc.close();
+        } catch {
+          // ignore
+        }
         delete peerConnectionsRef.current[peerId];
       }
+      delete remoteTracksRef.current[peerId];
       useCallStore.getState().removeRemoteStream(peerId);
+
+      const active = useCallStore.getState().activeCall;
+      if (active && active.callId === callId) {
+        useCallStore.getState().updateActiveCall({
+          joinedIds: (active.joinedIds || []).filter((id) => uid(id) !== peerId),
+          invitedIds: (active.invitedIds || []).filter((id) => uid(id) !== peerId),
+        });
+      }
     };
 
     const onMediaState = ({ userId: peerId, audioEnabled, videoEnabled, screenSharing }) => {
-      useCallStore.getState().setRemoteMediaState(peerId, {
+      useCallStore.getState().setRemoteMediaState(uid(peerId), {
         audioEnabled,
         videoEnabled,
         screenSharing,
       });
     };
 
+    socket.on("connect", checkPendingNotificationCall);
     socket.on("call:incoming", onIncoming);
     socket.on("call:accepted", onAccepted);
+    socket.on("call:participants", onParticipants);
+    socket.on("call:participant-invited", onParticipantInvited);
+    socket.on("call:user-declined", onUserDeclined);
     socket.on("webrtc:offer", onOffer);
     socket.on("webrtc:answer", onAnswer);
     socket.on("webrtc:ice-candidate", onIceCandidate);
@@ -726,9 +1030,18 @@ export function useWebRTC() {
     socket.on("call:user-left", onUserLeft);
     socket.on("call:media-state", onMediaState);
 
+    if (socket.connected) {
+      checkPendingNotificationCall();
+    }
+
     return () => {
+      stopVibration();
+      socket.off("connect", checkPendingNotificationCall);
       socket.off("call:incoming", onIncoming);
       socket.off("call:accepted", onAccepted);
+      socket.off("call:participants", onParticipants);
+      socket.off("call:participant-invited", onParticipantInvited);
+      socket.off("call:user-declined", onUserDeclined);
       socket.off("webrtc:offer", onOffer);
       socket.off("webrtc:answer", onAnswer);
       socket.off("webrtc:ice-candidate", onIceCandidate);
@@ -739,6 +1052,10 @@ export function useWebRTC() {
     };
   }, [
     user?._id,
+    token,
+    myId,
+    stopVibration,
+    clearRingTimeout,
     createAndSendOffer,
     createPeerConnection,
     flushPendingCandidates,

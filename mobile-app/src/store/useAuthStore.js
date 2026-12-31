@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, setApiToken } from "../services/api";
 import { disconnectSocket } from "../services/socket";
+import { unregisterPushToken } from "../services/notifications";
 import { getAuthToken, setAuthToken, clearAuthToken } from "../lib/storage";
 
 export const useAuthStore = create((set, get) => ({
@@ -53,6 +54,7 @@ export const useAuthStore = create((set, get) => ({
   },
 
   logout: async () => {
+    await unregisterPushToken();
     try {
       await api.post("/auth/logout");
     } catch {

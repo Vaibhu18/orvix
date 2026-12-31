@@ -1,8 +1,14 @@
 import React, { useEffect } from "react";
 import { View, Text, ActivityIndicator, StyleSheet } from "react-native";
-import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
+import {
+  NavigationContainer,
+  DefaultTheme,
+  DarkTheme,
+  createNavigationContainerRef,
+} from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import * as Notifications from "expo-notifications";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuthStore } from "../store/useAuthStore";
 import { useChatStore } from "../store/useChatStore";
@@ -11,9 +17,15 @@ import { useCallStore } from "../store/useCallStore";
 import { useUIStore, useColors } from "../store/useUIStore";
 import { useSocket } from "../hooks/useSocket";
 import { useWebRTC } from "../hooks/useWebRTC";
+import {
+  registerForPushNotifications,
+  handleNotificationResponse,
+} from "../services/notifications";
 import { OrvixLogo } from "../components/common/OrvixLogo";
 import { IncomingCallModal } from "../components/calls/IncomingCallModal";
 import { ActiveCallOverlay } from "../components/calls/ActiveCallOverlay";
+
+const navigationRef = createNavigationContainerRef();
 
 import { LoginScreen } from "../screens/LoginScreen";
 import { ChatsListScreen } from "../screens/ChatsListScreen";
@@ -111,6 +123,23 @@ function AuthenticatedNavigator() {
     fetchConversations();
     fetchStatuses();
     fetchCallLogs();
+    registerForPushNotifications();
+
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      handleNotificationResponse(response, navigationRef);
+    });
+
+    Notifications.getLastNotificationResponseAsync().then((initialResponse) => {
+      if (initialResponse) {
+        setTimeout(() => {
+          handleNotificationResponse(initialResponse, navigationRef);
+        }, 350);
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
   }, []);
 
   return (
@@ -189,7 +218,7 @@ export function RootNavigator() {
   };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} theme={navTheme}>
       {user ? <AuthenticatedNavigator /> : <LoginScreen />}
     </NavigationContainer>
   );

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import { View, Text, TouchableOpacity, Modal, FlatList, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { useAuthStore } from "../../store/useAuthStore";
 import { useCallStore } from "../../store/useCallStore";
 import { RTCView } from "../../lib/webrtcNative";
 import { UserAvatar } from "../common/UserAvatar";
@@ -37,12 +38,14 @@ function SignalBars({ quality }) {
 }
 
 export function ActiveCallOverlay() {
+  const myId = useAuthStore((s) => s.user?._id?.toString());
   const activeCall = useCallStore((s) => s.activeCall);
   const minimized = useCallStore((s) => s.minimized);
   const setMinimized = useCallStore((s) => s.setMinimized);
   const localStream = useCallStore((s) => s.localStream);
   const remoteStreams = useCallStore((s) => s.remoteStreams);
   const remoteMediaStates = useCallStore((s) => s.remoteMediaStates);
+  const streamRevision = useCallStore((s) => s.streamRevision);
   const audioEnabled = useCallStore((s) => s.audioEnabled);
   const videoEnabled = useCallStore((s) => s.videoEnabled);
   const facingMode = useCallStore((s) => s.facingMode);
@@ -52,6 +55,7 @@ export function ActiveCallOverlay() {
   const [elapsed, setElapsed] = useState(0);
   const [swapped, setSwapped] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [participantsOpen, setParticipantsOpen] = useState(false);
 
   useEffect(() => {
     if (!activeCall || activeCall.status !== "connected") {
@@ -68,11 +72,30 @@ export function ActiveCallOverlay() {
   if (!activeCall) return null;
 
   const isVideo = activeCall.callType === "video";
-  const remoteEntries = Object.entries(remoteStreams);
-  const primaryPeer = activeCall.remoteUser || activeCall.participants?.[0];
+  const allParticipants = activeCall.participants || [];
+  const joinedSet = new Set((activeCall.joinedIds || []).map(String));
+  const invitedSet = new Set((activeCall.invitedIds || []).map(String));
+  const hostId = (activeCall.caller?._id || activeCall.caller || "").toString();
+
+  // Remote participants = everyone in the call except myself (never show myself as a remote peer!)
+  const remoteParticipants = allParticipants.filter(
+    (p) => (p?._id || p)?.toString() !== myId
+  );
+
+  const remoteEntries = Object.entries(remoteStreams).filter(([pid]) => pid !== myId);
+  const primaryPeer =
+    activeCall.remoteUser && (activeCall.remoteUser._id || "").toString() !== myId
+      ? activeCall.remoteUser
+      : remoteParticipants[0] || activeCall.caller;
+
   const primaryRemoteId = remoteEntries[0]?.[0];
   const primaryRemoteStream = remoteEntries[0]?.[1];
   const primaryRemoteState = primaryRemoteId ? remoteMediaStates[primaryRemoteId] : null;
+  const localUrl = localStream?.toURL?.();
+
+  const headerTitle = activeCall.isGroupCall
+    ? `Group ${isVideo ? "Video" : "Voice"} Call`
+    : primaryPeer?.name || "Call";
 
   const statusText =
     activeCall.status === "connected"
@@ -89,19 +112,16 @@ export function ActiveCallOverlay() {
           onPress={() => setMinimized(false)}
           style={styles.miniInfo}
         >
-          <UserAvatar
-            src={primaryPeer?.avatar}
-            name={primaryPeer?.name || "Call"}
-            size="sm"
-          />
+          <UserAvatar src={primaryPeer?.avatar} name={primaryPeer?.name || "Call"} size="sm" />
           <View style={{ flex: 1 }}>
             <Text style={styles.miniName} numberOfLines={1}>
-              {activeCall.isGroupCall ? "Group call" : primaryPeer?.name || "Call"}
+              {headerTitle}
             </Text>
             <View style={styles.miniStatusRow}>
               <Text style={styles.miniStatus}>{statusText}</Text>
-              {activeCall.status === "connected" && (
-                <SignalBars quality={networkQuality} />
+              {activeCall.status === "connected" && <SignalBars quality={networkQuality} />}
+              {allParticipants.length > 2 && (
+                <Text style={styles.miniCount}>• {allParticipants.length} in call</Text>
               )}
             </View>
           </View>
@@ -134,102 +154,156 @@ export function ActiveCallOverlay() {
     );
   }
 
-  const localUrl = localStream?.toURL?.();
+  const isOneToOneConnected = remoteEntries.length === 1 && !activeCall.isGroupCall;
+  const isWaitingForRemote = remoteEntries.length === 0;
   const remoteHasVideo =
-    primaryRemoteStream &&
-    primaryRemoteStream.getVideoTracks?.().length > 0 &&
+    Boolean(primaryRemoteStream?.getVideoTracks?.().length) &&
     primaryRemoteState?.videoEnabled !== false;
-  const showLocalMain =
-    isVideo && ((swapped && remoteEntries.length === 1) || remoteEntries.length === 0);
+
+  const renderRemoteTile = (peerId, stream, compact = false) => {
+    const peerUser =
+      allParticipants.find((p) => (p?._id || p)?.toString() === peerId) || primaryPeer;
+    const pState = remoteMediaStates[peerId];
+    const hasVid =
+      Boolean(stream?.getVideoTracks?.().length) && pState?.videoEnabled !== false;
+    const sUrl = stream?.toURL?.();
+
+    return (
+      <View key={`${peerId}-${streamRevision}`} style={styles.tile}>
+        {hasVid && sUrl && RTCView ? (
+          <RTCView
+            streamURL={sUrl}
+            objectFit="cover"
+            zOrder={0}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : (
+          <View style={styles.avatarTile}>
+            <UserAvatar
+              src={peerUser?.avatar}
+              name={peerUser?.name || "Participant"}
+              size={compact ? "xl" : "2xl"}
+            />
+            <Text style={styles.tileName} numberOfLines={1}>
+              {peerUser?.name || "Participant"}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.tileLabel}>
+          <Text style={styles.tileLabelText} numberOfLines={1}>
+            {peerUser?.name || "Participant"}
+          </Text>
+          {pState?.audioEnabled === false && (
+            <Ionicons name="mic-off" size={12} color="#f87171" />
+          )}
+        </View>
+      </View>
+    );
+  };
 
   return (
     <View style={styles.overlay}>
-      <SafeAreaView edges={["top"]} style={styles.topBar}>
-        <TouchableOpacity
-          onPress={() => setMinimized(true)}
-          style={styles.topIconBtn}
-        >
-          <Ionicons name="chevron-down" size={24} color="#FFFFFF" />
-        </TouchableOpacity>
-        <View style={styles.topCenter}>
-          <Text style={styles.topTitle} numberOfLines={1}>
-            {activeCall.isGroupCall
-              ? `Group ${isVideo ? "Video" : "Voice"} Call`
-              : primaryPeer?.name || "Call"}
-          </Text>
-          <View style={styles.topMeta}>
-            <Text style={styles.topStatus}>{statusText}</Text>
-            {activeCall.status === "connected" && (
-              <SignalBars quality={networkQuality} />
-            )}
-          </View>
-        </View>
-        <TouchableOpacity
-          onPress={() => setAddOpen(true)}
-          style={styles.topIconBtn}
-        >
-          <Ionicons name="person-add-outline" size={20} color="#FFFFFF" />
-        </TouchableOpacity>
-      </SafeAreaView>
-
       <View style={styles.stage}>
-        {isVideo && RTCView && showLocalMain && localUrl && videoEnabled ? (
-          <RTCView
-            streamURL={localUrl}
-            objectFit="cover"
-            mirror={facingMode !== "environment"}
-            style={StyleSheet.absoluteFill}
-          />
-        ) : isVideo && RTCView && remoteEntries.length > 0 ? (
+        {/* MAIN VIDEO / VOICE STAGE */}
+        {isVideo && RTCView && isWaitingForRemote ? (
+          /* WhatsApp-style outgoing/ringing video call: live camera full-screen + callee info overlay */
+          <View style={StyleSheet.absoluteFill}>
+            {localUrl && videoEnabled ? (
+              <RTCView
+                key={`local-wait-${streamRevision}`}
+                streamURL={localUrl}
+                objectFit="cover"
+                mirror={facingMode !== "environment"}
+                zOrder={0}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+            <View style={styles.waitingScrim}>
+              <UserAvatar
+                src={primaryPeer?.avatar}
+                name={primaryPeer?.name || "Caller"}
+                size={112}
+              />
+              <Text style={styles.waitingName}>{primaryPeer?.name || "Calling"}</Text>
+              <Text style={styles.waitingStatus}>{statusText}</Text>
+            </View>
+          </View>
+        ) : isVideo && isOneToOneConnected ? (
+          /* WhatsApp-style 1-to-1 connected video call */
+          swapped && localUrl && videoEnabled && RTCView ? (
+            <RTCView
+              key={`local-swap-${streamRevision}`}
+              streamURL={localUrl}
+              objectFit="cover"
+              mirror={facingMode !== "environment"}
+              zOrder={0}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : (
+            <View style={StyleSheet.absoluteFill}>
+              {renderRemoteTile(primaryRemoteId, primaryRemoteStream)}
+            </View>
+          )
+        ) : isVideo && remoteParticipants.length > 0 ? (
+          /* Group video call grid showing every remote participant (live OR ringing) */
           <View style={styles.grid}>
-            {remoteEntries.map(([peerId, stream]) => {
-              const peerUser =
-                activeCall.participants?.find((p) => p._id === peerId) || primaryPeer;
-              const pState = remoteMediaStates[peerId];
-              const hasVid =
-                stream?.getVideoTracks?.().length > 0 && pState?.videoEnabled !== false;
-              const sUrl = stream?.toURL?.();
+            {remoteParticipants.map((p) => {
+              const pid = (p?._id || p)?.toString();
+              const stream = remoteStreams[pid];
+              if (stream) {
+                return renderRemoteTile(pid, stream, true);
+              }
               return (
-                <View key={peerId} style={styles.tile}>
-                  {hasVid && sUrl ? (
-                    <RTCView
-                      streamURL={sUrl}
-                      objectFit="cover"
-                      style={StyleSheet.absoluteFill}
-                    />
-                  ) : (
-                    <View style={styles.avatarTile}>
-                      <UserAvatar
-                        src={peerUser?.avatar}
-                        name={peerUser?.name || "User"}
-                        size="2xl"
-                      />
-                      <Text style={styles.tileName}>{peerUser?.name}</Text>
-                    </View>
-                  )}
-                  {pState?.audioEnabled === false && (
-                    <View style={styles.mutedPill}>
-                      <Ionicons name="mic-off" size={13} color="#f87171" />
-                    </View>
-                  )}
+                <View key={`ring-${pid}`} style={styles.tile}>
+                  <View style={styles.avatarTile}>
+                    <UserAvatar src={p.avatar} name={p.name} size="xl" />
+                    <Text style={styles.tileName} numberOfLines={1}>
+                      {p.name}
+                    </Text>
+                    <Text style={styles.tileSub}>
+                      {invitedSet.has(pid) ? "Ringing..." : "Connecting..."}
+                    </Text>
+                  </View>
                 </View>
               );
             })}
+            {localUrl && videoEnabled && RTCView && (
+              <View style={styles.tile}>
+                <RTCView
+                  key={`local-grid-${streamRevision}`}
+                  streamURL={localUrl}
+                  objectFit="cover"
+                  mirror={facingMode !== "environment"}
+                  zOrder={0}
+                  style={StyleSheet.absoluteFill}
+                />
+                <View style={styles.tileLabel}>
+                  <Text style={styles.tileLabelText}>You</Text>
+                </View>
+              </View>
+            )}
           </View>
         ) : (
+          /* Voice call view showing caller & participants */
           <View style={styles.voiceCenter}>
             <UserAvatar
               src={primaryPeer?.avatar}
               name={primaryPeer?.name || "User"}
               size={132}
             />
-            <Text style={styles.voiceName}>{primaryPeer?.name || "Participant"}</Text>
+            <Text style={styles.voiceName}>{headerTitle}</Text>
             <Text style={styles.voiceStatus}>{statusText}</Text>
+            {remoteParticipants.length > 1 && (
+              <Text style={styles.voiceCount}>
+                {remoteParticipants.length + 1} participants
+              </Text>
+            )}
           </View>
         )}
 
-        {/* PiP preview (tap to swap local/remote in 1-to-1 video calls) */}
-        {isVideo && RTCView && remoteEntries.length === 1 && localUrl && (
+        {/* Tap-to-swap PiP preview (zOrder=1 renders ABOVE background SurfaceView on Android!) */}
+        {isVideo && RTCView && isOneToOneConnected && localUrl && (
           <TouchableOpacity
             activeOpacity={0.9}
             onPress={() => setSwapped((v) => !v)}
@@ -237,6 +311,7 @@ export function ActiveCallOverlay() {
           >
             {swapped && remoteHasVideo ? (
               <RTCView
+                key={`pip-remote-${streamRevision}`}
                 streamURL={primaryRemoteStream.toURL()}
                 objectFit="cover"
                 zOrder={1}
@@ -244,6 +319,7 @@ export function ActiveCallOverlay() {
               />
             ) : !swapped && videoEnabled ? (
               <RTCView
+                key={`pip-local-${streamRevision}`}
                 streamURL={localUrl}
                 objectFit="cover"
                 mirror={facingMode !== "environment"}
@@ -259,13 +335,40 @@ export function ActiveCallOverlay() {
         )}
       </View>
 
+      {/* Top Overlay Header */}
+      <SafeAreaView edges={["top"]} style={styles.topBar}>
+        <TouchableOpacity onPress={() => setMinimized(true)} style={styles.topIconBtn}>
+          <Ionicons name="chevron-down" size={24} color="#FFFFFF" />
+        </TouchableOpacity>
+        <View style={styles.topCenter}>
+          <Text style={styles.topTitle} numberOfLines={1}>
+            {headerTitle}
+          </Text>
+          <View style={styles.topMeta}>
+            <Ionicons name="lock-closed" size={10} color="rgba(255,255,255,0.65)" />
+            <Text style={styles.topStatus}>{statusText}</Text>
+            {activeCall.status === "connected" && <SignalBars quality={networkQuality} />}
+          </View>
+        </View>
+        <TouchableOpacity
+          onPress={() => setParticipantsOpen(true)}
+          style={styles.topIconBtn}
+        >
+          <Ionicons name="people-outline" size={21} color="#FFFFFF" />
+          <View style={styles.countBadge}>
+            <Text style={styles.countBadgeText}>{Math.max(1, allParticipants.length)}</Text>
+          </View>
+        </TouchableOpacity>
+      </SafeAreaView>
+
+      {/* Bottom Controls Dock */}
       <SafeAreaView edges={["bottom"]} style={styles.controlsWrap}>
         <View style={styles.controlsBar}>
           <TouchableOpacity
             onPress={() => handlers.toggleAudio?.()}
             style={[
               styles.ctrlBtn,
-              { backgroundColor: audioEnabled ? "rgba(255,255,255,0.14)" : "#FFFFFF" },
+              { backgroundColor: audioEnabled ? "rgba(255,255,255,0.16)" : "#FFFFFF" },
             ]}
           >
             <Ionicons
@@ -279,7 +382,7 @@ export function ActiveCallOverlay() {
             onPress={() => handlers.toggleVideo?.()}
             style={[
               styles.ctrlBtn,
-              { backgroundColor: videoEnabled ? "rgba(255,255,255,0.14)" : "#FFFFFF" },
+              { backgroundColor: videoEnabled ? "rgba(255,255,255,0.16)" : "#FFFFFF" },
             ]}
           >
             <Ionicons
@@ -292,11 +395,18 @@ export function ActiveCallOverlay() {
           {isVideo && (
             <TouchableOpacity
               onPress={() => handlers.switchCamera?.()}
-              style={[styles.ctrlBtn, { backgroundColor: "rgba(255,255,255,0.14)" }]}
+              style={[styles.ctrlBtn, { backgroundColor: "rgba(255,255,255,0.16)" }]}
             >
               <Ionicons name="camera-reverse-outline" size={22} color="#FFFFFF" />
             </TouchableOpacity>
           )}
+
+          <TouchableOpacity
+            onPress={() => setAddOpen(true)}
+            style={[styles.ctrlBtn, { backgroundColor: "rgba(255,255,255,0.16)" }]}
+          >
+            <Ionicons name="person-add-outline" size={20} color="#FFFFFF" />
+          </TouchableOpacity>
 
           <TouchableOpacity
             onPress={() => handlers.endCall?.()}
@@ -312,6 +422,69 @@ export function ActiveCallOverlay() {
         </View>
       </SafeAreaView>
 
+      {/* WhatsApp-style In-Call Participants Sheet */}
+      <Modal
+        transparent
+        visible={participantsOpen}
+        animationType="slide"
+        onRequestClose={() => setParticipantsOpen(false)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setParticipantsOpen(false)}
+          style={styles.sheetBackdrop}
+        >
+          <View style={styles.sheet}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>
+                In this call ({allParticipants.length})
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setParticipantsOpen(false);
+                  setAddOpen(true);
+                }}
+                style={styles.addRowBtn}
+              >
+                <Ionicons name="person-add" size={16} color="#FFFFFF" />
+                <Text style={styles.addRowText}>Add</Text>
+              </TouchableOpacity>
+            </View>
+            <FlatList
+              data={allParticipants}
+              keyExtractor={(item) => (item?._id || item).toString()}
+              renderItem={({ item }) => {
+                const pid = (item?._id || item).toString();
+                const isSelf = pid === myId;
+                const isHost = pid === hostId;
+                const isJoined = isSelf || joinedSet.has(pid) || Boolean(remoteStreams[pid]);
+                const pMuted = isSelf
+                  ? !audioEnabled
+                  : remoteMediaStates[pid]?.audioEnabled === false;
+
+                return (
+                  <View style={styles.participantRow}>
+                    <UserAvatar src={item.avatar} name={item.name} size="md" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.pName} numberOfLines={1}>
+                        {isSelf ? `${item.name} (You)` : item.name}
+                      </Text>
+                      <Text style={styles.pStatus}>
+                        {isHost ? "Caller • " : ""}
+                        {isJoined ? "Joined" : invitedSet.has(pid) ? "Ringing..." : "Invited"}
+                      </Text>
+                    </View>
+                    {pMuted && (
+                      <Ionicons name="mic-off" size={18} color="#f87171" />
+                    )}
+                  </View>
+                );
+              }}
+            />
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
       <AddParticipantModal visible={addOpen} onClose={() => setAddOpen(false)} />
     </View>
   );
@@ -320,70 +493,143 @@ export function ActiveCallOverlay() {
 const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
-    zIndex: 9980,
+    zIndex: 9985,
     backgroundColor: "#0d0d10",
   },
+  stage: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  waitingScrim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(9,11,16,0.52)",
+    alignItems: "center",
+    justifyContent: "flex-start",
+    paddingTop: 120,
+    gap: 10,
+  },
+  waitingName: {
+    color: "#FFFFFF",
+    fontSize: 26,
+    fontWeight: "700",
+    marginTop: 8,
+  },
+  waitingStatus: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 15,
+  },
   topBar: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
     paddingBottom: 10,
-    backgroundColor: "rgba(17,17,20,0.85)",
-    zIndex: 10,
+    backgroundColor: "rgba(13,13,16,0.52)",
+    zIndex: 25,
   },
   topIconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
   },
+  countBadge: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: "#0088f8",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+  },
+  countBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
+    fontWeight: "700",
+  },
   topCenter: { flex: 1, alignItems: "center" },
   topTitle: { color: "#FFFFFF", fontSize: 16, fontWeight: "600" },
-  topMeta: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 },
-  topStatus: { color: "rgba(255,255,255,0.7)", fontSize: 12.5 },
+  topMeta: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
+  topStatus: { color: "rgba(255,255,255,0.78)", fontSize: 12.5 },
   signalWrap: { flexDirection: "row", alignItems: "flex-end", gap: 2, height: 12 },
   bar: { width: 3, borderRadius: 1.5 },
-  stage: { flex: 1, position: "relative" },
-  grid: { flex: 1, gap: 4, padding: 4 },
-  tile: {
+  grid: {
     flex: 1,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    paddingTop: 92,
+    paddingBottom: 104,
+    paddingHorizontal: 4,
+    gap: 4,
+  },
+  tile: {
+    flexGrow: 1,
+    flexBasis: "48%",
+    minHeight: "46%",
     borderRadius: 14,
     overflow: "hidden",
     backgroundColor: "#18181f",
   },
-  avatarTile: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-  tileName: { color: "#FFFFFF", fontSize: 16, fontWeight: "600" },
-  mutedPill: {
-    position: "absolute",
-    bottom: 10,
-    left: 10,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    borderRadius: 999,
-    padding: 6,
+  avatarTile: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
   },
-  voiceCenter: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-  voiceName: { color: "#FFFFFF", fontSize: 22, fontWeight: "700", marginTop: 6 },
-  voiceStatus: { color: "rgba(255,255,255,0.68)", fontSize: 14 },
+  tileName: { color: "#FFFFFF", fontSize: 15, fontWeight: "600", paddingHorizontal: 8 },
+  tileSub: { color: "rgba(255,255,255,0.62)", fontSize: 12 },
+  tileLabel: {
+    position: "absolute",
+    left: 8,
+    bottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(0,0,0,0.58)",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  tileLabelText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "500" },
+  voiceCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  voiceName: { color: "#FFFFFF", fontSize: 24, fontWeight: "700", marginTop: 8 },
+  voiceStatus: { color: "rgba(255,255,255,0.7)", fontSize: 14.5 },
+  voiceCount: { color: "#60b4ff", fontSize: 13, marginTop: 2 },
   pip: {
     position: "absolute",
     right: 14,
-    bottom: 14,
+    bottom: 114,
     width: 112,
     height: 158,
     borderRadius: 14,
     overflow: "hidden",
     borderWidth: 1.5,
-    borderColor: "rgba(255,255,255,0.28)",
+    borderColor: "rgba(255,255,255,0.3)",
     backgroundColor: "#1b1b24",
-    zIndex: 20,
+    zIndex: 30,
   },
   pipFallback: { flex: 1, alignItems: "center", justifyContent: "center" },
   controlsWrap: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 18,
-    backgroundColor: "rgba(17,17,20,0.92)",
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 16,
+    backgroundColor: "rgba(13,13,16,0.72)",
+    zIndex: 25,
   },
   controlsBar: {
     flexDirection: "row",
@@ -391,14 +637,14 @@ const styles = StyleSheet.create({
     justifyContent: "space-evenly",
   },
   ctrlBtn: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
   },
   endBtn: {
-    width: 66,
+    width: 60,
     backgroundColor: "#ea0038",
   },
   miniBar: {
@@ -406,7 +652,7 @@ const styles = StyleSheet.create({
     left: 12,
     right: 12,
     bottom: 72,
-    zIndex: 9980,
+    zIndex: 9985,
     backgroundColor: "#1b1b24",
     borderRadius: 999,
     borderWidth: 1,
@@ -425,6 +671,7 @@ const styles = StyleSheet.create({
   miniName: { color: "#FFFFFF", fontSize: 13.5, fontWeight: "600" },
   miniStatusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   miniStatus: { color: "#60b4ff", fontSize: 11.5 },
+  miniCount: { color: "rgba(255,255,255,0.65)", fontSize: 11 },
   miniBtn: {
     height: 36,
     minWidth: 36,
@@ -433,4 +680,41 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 8,
   },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    justifyContent: "flex-end",
+  },
+  sheet: {
+    maxHeight: "62%",
+    backgroundColor: "#18181f",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 18,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  sheetTitle: { color: "#FFFFFF", fontSize: 16.5, fontWeight: "700" },
+  addRowBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#0088f8",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  addRowText: { color: "#FFFFFF", fontSize: 12.5, fontWeight: "600" },
+  participantRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 10,
+  },
+  pName: { color: "#FFFFFF", fontSize: 15, fontWeight: "500" },
+  pStatus: { color: "rgba(255,255,255,0.6)", fontSize: 12, marginTop: 1 },
 });

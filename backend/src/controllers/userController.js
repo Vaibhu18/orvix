@@ -1,5 +1,6 @@
 import { User } from "../models/User.js";
 import { uploadBufferToCloudinary, deleteFromCloudinary } from "../utils/cloudinaryHelper.js";
+import { isValidExpoPushToken } from "../utils/pushNotifications.js";
 
 /**
  * GET /api/users/search?q=
@@ -243,6 +244,63 @@ export async function updateChatPreferences(req, res, next) {
       favoriteChats: user.favoriteChats,
       markedUnreadChats: user.markedUnreadChats,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/users/push-token
+ * Registers an Expo Push Token for background call/message notifications.
+ */
+export async function registerPushToken(req, res, next) {
+  try {
+    const token = (req.body?.token || "").trim();
+    const rawPlatform = (req.body?.platform || "android").toLowerCase();
+    const platform = ["android", "ios", "web"].includes(rawPlatform) ? rawPlatform : "unknown";
+
+    if (!isValidExpoPushToken(token)) {
+      return res.status(400).json({ message: "Valid Expo push token is required." });
+    }
+
+    // Ensure this device token isn't left linked to another account on the same phone
+    await User.updateMany(
+      { _id: { $ne: req.user._id }, "pushTokens.token": token },
+      { $pull: { pushTokens: { token } } }
+    );
+
+    await User.findByIdAndUpdate(req.user._id, {
+      $pull: { pushTokens: { token } },
+    });
+
+    await User.findByIdAndUpdate(req.user._id, {
+      $push: {
+        pushTokens: {
+          $each: [{ token, platform, updatedAt: new Date() }],
+          $slice: -10,
+        },
+      },
+    });
+
+    res.json({ registered: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /api/users/push-token
+ */
+export async function unregisterPushToken(req, res, next) {
+  try {
+    const token = (req.body?.token || req.query?.token || "").trim();
+    if (!token) {
+      return res.status(400).json({ message: "Push token is required." });
+    }
+    await User.findByIdAndUpdate(req.user._id, {
+      $pull: { pushTokens: { token } },
+    });
+    res.json({ removed: true });
   } catch (err) {
     next(err);
   }

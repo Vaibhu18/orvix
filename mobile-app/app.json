@@ -3,7 +3,7 @@
     "name": "Orvix",
     "slug": "orvix",
     "scheme": "orvix",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/orvix-icon.png",
     "userInterfaceStyle": "automatic",
@@ -29,6 +29,8 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.WAKE_LOCK",
         "android.permission.BLUETOOTH"
@@ -44,6 +46,13 @@
     "plugins": [
       "expo-secure-store",
       "expo-web-browser",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/orvix-icon.png",
+          "color": "#0088f8"
+        }
+      ],
       [
         "expo-image-picker",
         {

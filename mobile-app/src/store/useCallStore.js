@@ -5,8 +5,25 @@ export const useCallStore = create((set) => ({
   callLogs: [],
   loadingLogs: false,
 
-  // Active or incoming call state (matches web useCallStore)
+  // Active or incoming call state
   activeCall: null,
+  /*
+    {
+      callId,
+      conversationId,
+      callType: "voice" | "video",
+      isGroupCall: boolean,
+      direction: "incoming" | "outgoing",
+      status: "calling" | "ringing" | "connected",
+      caller: { _id, name, avatar },
+      remoteUser: { _id, name, avatar },
+      participants: [{ _id, name, avatar }], // all unique participants (host + joined + invited)
+      joinedIds: string[],
+      invitedIds: string[],
+      startedAt: number,
+      connectedAt: number | null,
+    }
+  */
   incomingCall: null,
   minimized: false,
 
@@ -14,12 +31,13 @@ export const useCallStore = create((set) => ({
   localStream: null,
   remoteStreams: {}, // { [userId]: MediaStream }
   remoteMediaStates: {}, // { [userId]: { audioEnabled, videoEnabled, screenSharing } }
+  streamRevision: 0, // bumped whenever tracks are added/removed so RTCView always re-renders
 
   // Controls state
   audioEnabled: true,
   videoEnabled: true,
-  facingMode: "user", // "user" | "environment"
-  networkQuality: "good", // "good" | "fair" | "poor"
+  facingMode: "user",
+  networkQuality: "good",
 
   // Handlers registered by useWebRTC hook
   handlers: {
@@ -64,20 +82,22 @@ export const useCallStore = create((set) => ({
       activeCall: state.activeCall ? { ...state.activeCall, ...patch } : null,
     })),
   setMinimized: (minimized) => set({ minimized }),
-  setLocalStream: (localStream) => set({ localStream }),
+  setLocalStream: (localStream) =>
+    set((state) => ({ localStream, streamRevision: state.streamRevision + 1 })),
   setRemoteStream: (userId, stream) =>
     set((state) => ({
-      remoteStreams: { ...state.remoteStreams, [userId]: stream },
+      remoteStreams: { ...state.remoteStreams, [String(userId)]: stream },
+      streamRevision: state.streamRevision + 1,
     })),
   removeRemoteStream: (userId) =>
     set((state) => {
       const next = { ...state.remoteStreams };
-      delete next[userId];
-      return { remoteStreams: next };
+      delete next[String(userId)];
+      return { remoteStreams: next, streamRevision: state.streamRevision + 1 };
     }),
   setRemoteMediaState: (userId, mediaState) =>
     set((state) => ({
-      remoteMediaStates: { ...state.remoteMediaStates, [userId]: mediaState },
+      remoteMediaStates: { ...state.remoteMediaStates, [String(userId)]: mediaState },
     })),
   setControlState: (patch) => set(patch),
   setNetworkQuality: (networkQuality) => set({ networkQuality }),
@@ -90,6 +110,7 @@ export const useCallStore = create((set) => ({
       localStream: null,
       remoteStreams: {},
       remoteMediaStates: {},
+      streamRevision: 0,
       audioEnabled: true,
       videoEnabled: true,
       facingMode: "user",

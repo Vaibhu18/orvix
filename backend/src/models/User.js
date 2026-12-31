@@ -109,6 +109,13 @@ const userSchema = new mongoose.Schema(
         ref: "Conversation",
       },
     ],
+    pushTokens: [
+      {
+        token: { type: String, required: true, trim: true },
+        platform: { type: String, enum: ["android", "ios", "web", "unknown"], default: "android" },
+        updatedAt: { type: Date, default: Date.now },
+      },
+    ],
   },
   {
     timestamps: true,

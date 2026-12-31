@@ -1,11 +1,62 @@
 import { CallLog } from "../models/CallLog.js";
 import { User } from "../models/User.js";
+import { notifyIncomingCall, notifyMissedCall } from "../utils/pushNotifications.js";
 
-// Active calls in memory: callId -> { callLogId, callerId, callType, conversationId, isGroupCall, participants: Set<string>, startedAt, answeredAt }
+// Active calls in memory: callId -> { callId, callerId, callerInfo, callType, conversationId, isGroupCall, participants: Set<string>, invited: Set<string>, userMap: Map<string, object>, startedAt, answeredAt }
 const activeCalls = new Map();
+
+function normalizeUserDoc(u) {
+  if (!u) return null;
+  return {
+    _id: (u._id || u).toString(),
+    name: u.name || "Unknown",
+    avatar: u.avatar || "",
+    email: u.email || "",
+  };
+}
+
+function getCallParticipantList(call) {
+  const seen = new Set();
+  const list = [];
+  const allIds = [...call.participants, ...call.invited];
+  for (const id of allIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const doc = call.userMap?.get(id);
+    if (doc) list.push(doc);
+  }
+  return list;
+}
 
 export function registerCallHandlers(io, socket) {
   const userId = socket.user._id.toString();
+
+  /**
+   * Look up an active ringing call (used when a user taps a background call notification)
+   */
+  socket.on("call:get-active", ({ callId }, callback) => {
+    const call = activeCalls.get(callId);
+    if (!call) {
+      return callback?.({ active: false });
+    }
+    const isMember = call.invited.has(userId) || call.participants.has(userId);
+    if (!isMember) {
+      return callback?.({ active: false });
+    }
+    return callback?.({
+      active: true,
+      call: {
+        callId: call.callId,
+        conversationId: call.conversationId,
+        callType: call.callType,
+        isGroupCall: call.isGroupCall,
+        caller: call.callerInfo,
+        participants: getCallParticipantList(call),
+        invitedIds: Array.from(call.invited),
+        joinedIds: Array.from(call.participants),
+      },
+    });
+  });
 
   /**
    * Initiate a 1-to-1 or group voice/video call
@@ -30,29 +81,36 @@ export function registerCallHandlers(io, socket) {
         startedAt: new Date(),
       });
 
+      const callerInfo = normalizeUserDoc(socket.user);
+      const receiverDocs = (
+        await User.find({ _id: { $in: targets } })
+          .select("name avatar email isOnline")
+          .lean()
+      ).map(normalizeUserDoc);
+
+      const userMap = new Map();
+      userMap.set(userId, callerInfo);
+      receiverDocs.forEach((doc) => {
+        if (doc?._id) userMap.set(doc._id, doc);
+      });
+
       const callId = callLog._id.toString();
-      activeCalls.set(callId, {
+      const callEntry = {
         callId,
         callerId: userId,
+        callerInfo,
         callType: callLog.callType,
         conversationId: conversationId || null,
         isGroupCall: callLog.isGroupCall,
         participants: new Set([userId]),
         invited: new Set(targets),
+        userMap,
         startedAt: Date.now(),
         answeredAt: null,
-      });
-
-      const callerInfo = {
-        _id: socket.user._id,
-        name: socket.user.name,
-        avatar: socket.user.avatar,
-        email: socket.user.email,
       };
+      activeCalls.set(callId, callEntry);
 
-      const receiverDocs = await User.find({ _id: { $in: targets } })
-        .select("name avatar email isOnline")
-        .lean();
+      const allParticipants = getCallParticipantList(callEntry);
 
       targets.forEach((tid) => {
         io.to(`user:${tid}`).emit("call:incoming", {
@@ -61,11 +119,28 @@ export function registerCallHandlers(io, socket) {
           callType: callLog.callType,
           isGroupCall: callLog.isGroupCall,
           caller: callerInfo,
-          participants: [callerInfo, ...receiverDocs],
+          participants: allParticipants,
+          invitedIds: Array.from(callEntry.invited),
+          joinedIds: Array.from(callEntry.participants),
         });
       });
 
-      callback?.({ callId, callLog });
+      // Push high-priority notification so killed/backgrounded mobile apps ring immediately
+      notifyIncomingCall({
+        targetUserIds: targets,
+        callId,
+        conversationId,
+        callType: callLog.callType,
+        isGroupCall: callLog.isGroupCall,
+        caller: callerInfo,
+        participants: allParticipants,
+      }).catch(() => {});
+
+      callback?.({
+        callId,
+        callLog,
+        participants: allParticipants,
+      });
     } catch (err) {
       console.error("[Call] initiate error:", err.message);
       callback?.({ error: "Failed to initiate call." });
@@ -87,6 +162,9 @@ export function registerCallHandlers(io, socket) {
       call.participants.add(userId);
       call.invited.delete(userId);
 
+      const userInfo = normalizeUserDoc(socket.user);
+      if (call.userMap) call.userMap.set(userId, userInfo);
+
       if (!call.answeredAt) {
         call.answeredAt = Date.now();
         await CallLog.findByIdAndUpdate(callId, {
@@ -95,12 +173,9 @@ export function registerCallHandlers(io, socket) {
         });
       }
 
-      const userInfo = {
-        _id: socket.user._id,
-        name: socket.user.name,
-        avatar: socket.user.avatar,
-        email: socket.user.email,
-      };
+      const allParticipants = getCallParticipantList(call);
+      const joinedIds = Array.from(call.participants);
+      const invitedIds = Array.from(call.invited);
 
       // Notify existing participants so they can establish WebRTC peer connection with the new joiner
       existingParticipants.forEach((pid) => {
@@ -109,13 +184,19 @@ export function registerCallHandlers(io, socket) {
           userId,
           user: userInfo,
           existingParticipants,
+          participants: allParticipants,
+          joinedIds,
+          invitedIds,
         });
       });
 
-      // Tell the joining user who is already in the call
+      // Tell the joining user who is already in the call with full participant metadata
       socket.emit("call:participants", {
         callId,
         participantIds: existingParticipants,
+        participants: allParticipants,
+        joinedIds,
+        invitedIds,
       });
     } catch (err) {
       console.error("[Call] accept error:", err.message);
@@ -164,28 +245,46 @@ export function registerCallHandlers(io, socket) {
         $addToSet: { receiverIds: tid },
       });
 
-      const participantDocs = await User.find({
-        _id: { $in: Array.from(call.participants) },
-      })
-        .select("name avatar email")
-        .lean();
+      const targetDoc = normalizeUserDoc(
+        await User.findById(tid).select("name avatar email").lean()
+      );
+      if (targetDoc && call.userMap) call.userMap.set(tid, targetDoc);
+
+      const inviterInfo = normalizeUserDoc(socket.user);
+      const allParticipants = getCallParticipantList(call);
+      const joinedIds = Array.from(call.participants);
+      const invitedIds = Array.from(call.invited);
 
       io.to(`user:${tid}`).emit("call:incoming", {
         callId,
         conversationId: call.conversationId,
         callType: call.callType,
         isGroupCall: true,
-        caller: {
-          _id: socket.user._id,
-          name: socket.user.name,
-          avatar: socket.user.avatar,
-          email: socket.user.email,
-        },
-        participants: participantDocs,
+        caller: inviterInfo,
+        participants: allParticipants,
+        joinedIds,
+        invitedIds,
       });
 
+      notifyIncomingCall({
+        targetUserIds: [tid],
+        callId,
+        conversationId: call.conversationId,
+        callType: call.callType,
+        isGroupCall: true,
+        caller: inviterInfo,
+        participants: allParticipants,
+      }).catch(() => {});
+
       call.participants.forEach((pid) => {
-        io.to(`user:${pid}`).emit("call:participant-invited", { callId, targetUserId: tid });
+        io.to(`user:${pid}`).emit("call:participant-invited", {
+          callId,
+          targetUserId: tid,
+          user: targetDoc,
+          participants: allParticipants,
+          joinedIds,
+          invitedIds,
+        });
       });
     } catch (err) {
       console.error("[Call] add-participant error:", err.message);
@@ -199,6 +298,8 @@ export function registerCallHandlers(io, socket) {
     try {
       const call = activeCalls.get(callId);
       if (!call) return;
+
+      const unansweredInvited = !call.answeredAt ? Array.from(call.invited).filter((id) => id !== userId) : [];
 
       call.participants.delete(userId);
       call.invited.delete(userId);
@@ -231,6 +332,16 @@ export function registerCallHandlers(io, socket) {
             duration,
           });
         });
+
+        if (!call.answeredAt && unansweredInvited.length > 0) {
+          notifyMissedCall({
+            targetUserIds: unansweredInvited,
+            callId,
+            conversationId: call.conversationId,
+            callType: call.callType,
+            caller: call.callerInfo,
+          }).catch(() => {});
+        }
 
         activeCalls.delete(callId);
       } else {
