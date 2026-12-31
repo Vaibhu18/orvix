@@ -7,6 +7,36 @@ import { signToken, setAuthCookie, clearAuthCookie } from "../utils/jwt.js";
 
 const googleClient = new OAuth2Client(env.googleClientId || undefined);
 const MOBILE_OAUTH_STATE_PURPOSE = "mobile-google-oauth";
+const MOBILE_CLAIM_TTL_MS = 2 * 60 * 1000;
+const MOBILE_CLAIM_MAX_ENTRIES = 500;
+const pendingMobileAuthClaims = new Map(); // claimKey (sha256) -> { token, error, expiresAt }
+
+function prunePendingMobileAuthClaims() {
+  const now = Date.now();
+  for (const [key, entry] of pendingMobileAuthClaims.entries()) {
+    if (!entry || entry.expiresAt <= now) {
+      pendingMobileAuthClaims.delete(key);
+    }
+  }
+  while (pendingMobileAuthClaims.size >= MOBILE_CLAIM_MAX_ENTRIES) {
+    const oldestKey = pendingMobileAuthClaims.keys().next().value;
+    if (!oldestKey) break;
+    pendingMobileAuthClaims.delete(oldestKey);
+  }
+}
+
+function hashPollSecret(pollSecret) {
+  return crypto.createHash("sha256").update(String(pollSecret)).digest("hex");
+}
+
+function storePendingMobileClaim(claimKey, payload) {
+  if (!claimKey) return;
+  prunePendingMobileAuthClaims();
+  pendingMobileAuthClaims.set(claimKey, {
+    ...payload,
+    expiresAt: Date.now() + MOBILE_CLAIM_TTL_MS,
+  });
+}
 
 function isAllowedMobileReturnUrl(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
@@ -164,7 +194,7 @@ export async function googleAuth(req, res, next) {
  * so Expo Go and mobile clients do not need SHA-1 or native Android/iOS client IDs.
  */
 export function startMobileGoogleAuth(req, res) {
-  const { returnUrl } = req.query;
+  const { returnUrl, claimKey } = req.query;
 
   if (!env.googleClientId) {
     return res.status(500).send("GOOGLE_CLIENT_ID is not configured on the backend.");
@@ -174,10 +204,16 @@ export function startMobileGoogleAuth(req, res) {
     return res.status(400).send("Invalid or disallowed returnUrl.");
   }
 
+  const safeClaimKey =
+    typeof claimKey === "string" && /^[a-f0-9]{64}$/i.test(claimKey)
+      ? claimKey.toLowerCase()
+      : "";
+
   const state = jwt.sign(
     {
       purpose: MOBILE_OAUTH_STATE_PURPOSE,
       returnUrl,
+      claimKey: safeClaimKey,
       nonce: crypto.randomBytes(12).toString("hex"),
     },
     env.jwtSecret,
@@ -292,7 +328,9 @@ export function mobileGoogleAuthCallback(_req, res) {
           showRedirect(
             data.redirectUrl,
             resp.ok ? "Signed in!" : "Sign-in cancelled",
-            resp.ok ? "Tap below if Orvix does not open automatically." : (data.message || "Returning to Orvix.")
+            resp.ok
+              ? "Returning you to Orvix. If it does not open automatically, tap below or close this tab."
+              : (data.message || "Close this tab to return to Orvix.")
           );
           return;
         }
@@ -330,20 +368,24 @@ export async function exchangeMobileGoogleAuth(req, res) {
   }
 
   const returnUrl = decodedState.returnUrl;
+  const claimKey = decodedState.claimKey || "";
 
   if (error) {
+    const errMsg =
+      error === "access_denied" ? "Google sign-in was cancelled." : String(error);
+    storePendingMobileClaim(claimKey, { error: errMsg });
     return res.status(400).json({
-      message: error === "access_denied" ? "Google sign-in was cancelled." : String(error),
-      redirectUrl: appendQueryParams(returnUrl, {
-        error: error === "access_denied" ? "Google sign-in was cancelled." : String(error),
-      }),
+      message: errMsg,
+      redirectUrl: appendQueryParams(returnUrl, { error: errMsg }),
     });
   }
 
   if (!accessToken) {
+    const errMsg = "Missing Google access token.";
+    storePendingMobileClaim(claimKey, { error: errMsg });
     return res.status(400).json({
-      message: "Missing Google access token.",
-      redirectUrl: appendQueryParams(returnUrl, { error: "Missing Google access token." }),
+      message: errMsg,
+      redirectUrl: appendQueryParams(returnUrl, { error: errMsg }),
     });
   }
 
@@ -351,6 +393,7 @@ export async function exchangeMobileGoogleAuth(req, res) {
     const googleProfile = await fetchGoogleProfileFromAccessToken(accessToken);
     const { user } = await upsertGoogleUser(googleProfile);
     const token = signToken(user._id);
+    storePendingMobileClaim(claimKey, { token });
 
     return res.status(200).json({
       redirectUrl: appendQueryParams(returnUrl, { token }),
@@ -358,11 +401,40 @@ export async function exchangeMobileGoogleAuth(req, res) {
   } catch (err) {
     console.error("[MobileGoogleAuth] Exchange error:", err.message);
     const msg = err.message || "Google sign-in failed.";
+    storePendingMobileClaim(claimKey, { error: msg });
     return res.status(err.statusCode || 500).json({
       message: msg,
       redirectUrl: appendQueryParams(returnUrl, { error: msg }),
     });
   }
+}
+
+/**
+ * POST /api/auth/google/mobile/claim
+ * One-time retrieval of the completed mobile OAuth token using the client's pollSecret.
+ */
+export function claimMobileGoogleAuth(req, res) {
+  const { pollSecret } = req.body || {};
+  if (typeof pollSecret !== "string" || pollSecret.length < 32) {
+    return res.status(400).json({ message: "Invalid pollSecret." });
+  }
+
+  prunePendingMobileAuthClaims();
+  const key = hashPollSecret(pollSecret);
+  const entry = pendingMobileAuthClaims.get(key);
+
+  if (!entry) {
+    return res.status(202).json({ pending: true });
+  }
+
+  // One-time use: immediately remove from memory before responding
+  pendingMobileAuthClaims.delete(key);
+
+  if (entry.error) {
+    return res.status(200).json({ error: entry.error });
+  }
+
+  return res.status(200).json({ token: entry.token });
 }
 
 /**
