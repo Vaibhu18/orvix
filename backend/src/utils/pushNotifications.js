@@ -57,9 +57,15 @@ async function sendExpoPushMessages(messages = []) {
       const deadTokens = [];
 
       tickets.forEach((ticket, idx) => {
-        if (ticket?.status === "error" && ticket?.details?.error === "DeviceNotRegistered") {
-          const dead = chunk[idx]?.to;
-          if (dead) deadTokens.push(dead);
+        if (ticket?.status === "error") {
+          console.error(
+            "[Push] Ticket error:",
+            ticket.message || ticket.details?.error || JSON.stringify(ticket)
+          );
+          if (ticket?.details?.error === "DeviceNotRegistered") {
+            const dead = chunk[idx]?.to;
+            if (dead) deadTokens.push(dead);
+          }
         }
       });
 
