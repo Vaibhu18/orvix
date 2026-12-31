@@ -1,0 +1,62 @@
+{
+  "expo": {
+    "name": "Orvix",
+    "slug": "orvix",
+    "scheme": "orvix",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/orvix-icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/orvix-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0d0d10"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.orvix.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow Orvix to access your camera for video calls, photos, and status updates.",
+        "NSMicrophoneUsageDescription": "Allow Orvix to access your microphone for voice and video calls."
+      },
+      "bitcode": false
+    },
+    "android": {
+      "package": "com.orvix.app",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WAKE_LOCK",
+        "android.permission.BLUETOOTH"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#0d0d10",
+        "foregroundImage": "./assets/orvix-icon.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/orvix-icon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Orvix to access your photos and videos for chats, profile pictures, and status updates.",
+          "cameraPermission": "Allow Orvix to use your camera for chats, profile pictures, and status updates."
+        }
+      ],
+      "@config-plugins/react-native-webrtc"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3b5a4f78-f02d-403b-85df-106aaf6658f4"
+      }
+    }
+  }
+}

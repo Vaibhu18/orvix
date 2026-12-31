@@ -1,0 +1,38 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://orvix-backend-trxf.onrender.com/api",
+        "EXPO_PUBLIC_SOCKET_URL": "https://orvix-backend-trxf.onrender.com",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "55507707611-dm39ihhvrgtq23mb5ad4ik7s3npunlt0.apps.googleusercontent.com",
+        "EXPO_PUBLIC_STUN_URLS": "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"
+      }
+    },
+    "production": {
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://orvix-backend-trxf.onrender.com/api",
+        "EXPO_PUBLIC_SOCKET_URL": "https://orvix-backend-trxf.onrender.com",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "55507707611-dm39ihhvrgtq23mb5ad4ik7s3npunlt0.apps.googleusercontent.com",
+        "EXPO_PUBLIC_STUN_URLS": "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}
