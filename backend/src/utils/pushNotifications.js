@@ -243,3 +243,50 @@ export async function notifyMissedCall({ targetUserIds, callId, conversationId, 
     console.error("[Push] notifyMissedCall error:", err.message);
   }
 }
+
+export async function notifyMessageRequest({ conversation, requester }) {
+  try {
+    if (!conversation || !requester || conversation.isGroup) return;
+    const requesterId = requester._id.toString();
+    const convId = conversation._id.toString();
+
+    const recipientIds = (conversation.participants || [])
+      .map((p) => (p?._id || p)?.toString())
+      .filter((pid) => pid && pid !== requesterId);
+
+    if (recipientIds.length === 0) return;
+
+    const recipients = await User.find({
+      _id: { $in: recipientIds },
+      "pushTokens.0": { $exists: true },
+    })
+      .select("pushTokens")
+      .lean();
+
+    const payloads = [];
+    for (const user of recipients) {
+      const uniqueTokens = Array.from(
+        new Set((user.pushTokens || []).map((t) => t?.token).filter(isValidExpoPushToken))
+      );
+      for (const token of uniqueTokens) {
+        payloads.push({
+          to: token,
+          sound: "default",
+          priority: "high",
+          channelId: "messages",
+          title: requester.name || "New message request",
+          body: "Sent you a message request",
+          data: {
+            type: "message",
+            conversationId: convId,
+            requestStatus: "pending",
+          },
+        });
+      }
+    }
+
+    await sendExpoPushMessages(payloads);
+  } catch (err) {
+    console.error("[Push] notifyMessageRequest error:", err.message);
+  }
+}

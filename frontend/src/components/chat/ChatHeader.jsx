@@ -54,6 +54,9 @@ export function ChatHeader({ conversation, onClearChatRequest, onDeleteChatReque
   }
 
   const handleCall = (callType) => {
+    if (!conversation.isGroup && conversation.requestStatus && conversation.requestStatus !== "accepted") {
+      return toast.info("Calling is disabled until the message request is accepted.");
+    }
     const targetUsers = (conversation.participants || []).filter(
       (p) => (p._id || p).toString() !== myId
     );

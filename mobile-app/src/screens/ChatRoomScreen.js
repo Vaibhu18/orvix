@@ -73,6 +73,8 @@ export function ChatRoomScreen() {
   const sendMessage = useChatStore((s) => s.sendMessage);
   const sendTextMessageOptimistic = useChatStore((s) => s.sendTextMessageOptimistic);
   const updateMessage = useChatStore((s) => s.updateMessage);
+  const upsertConversation = useChatStore((s) => s.upsertConversation);
+  const removeConversation = useChatStore((s) => s.removeConversation);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const setEditingMessage = useChatStore((s) => s.setEditingMessage);
   const clearComposerState = useChatStore((s) => s.clearComposerState);
@@ -113,6 +115,50 @@ export function ChatRoomScreen() {
     if (!conversation?.isGroup) return false;
     return (conversation.admins || []).some((a) => (a?._id || a)?.toString() === myId);
   }, [conversation, myId]);
+
+  const requestStatus =
+    conversation && !conversation.isGroup ? conversation.requestStatus || "accepted" : "accepted";
+  const requesterId = (conversation?.requestedBy?._id || conversation?.requestedBy || "").toString();
+  const isRequestLocked = requestStatus !== "accepted";
+  const isIncomingRequest = requestStatus === "pending" && requesterId !== myId;
+  const isOutgoingRequest = requestStatus === "pending" && requesterId === myId;
+  const [requestBusy, setRequestBusy] = useState(false);
+
+  const handleAcceptRequest = async () => {
+    setRequestBusy(true);
+    try {
+      const { data } = await api.post(`/conversations/${conversationId}/request/accept`);
+      upsertConversation(data.conversation);
+      toast.success("Message request accepted!");
+    } catch (err) {
+      toast.error(err.userMessage || "Could not accept request");
+    } finally {
+      setRequestBusy(false);
+    }
+  };
+
+  const handleDeclineRequest = async () => {
+    Alert.alert("Decline request", `Decline message request from ${display.name}?`, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Decline",
+        style: "destructive",
+        onPress: async () => {
+          setRequestBusy(true);
+          try {
+            await api.post(`/conversations/${conversationId}/request/decline`);
+            removeConversation(conversationId);
+            toast.info("Message request declined");
+            navigation.goBack();
+          } catch (err) {
+            toast.error(err.userMessage || "Could not decline request");
+          } finally {
+            setRequestBusy(false);
+          }
+        },
+      },
+    ]);
+  };
 
   useEffect(() => {
     if (!conversationId) return;
@@ -178,6 +224,10 @@ export function ChatRoomScreen() {
 
   const handleCall = (callType) => {
     if (!conversation) return;
+    if (isRequestLocked) {
+      toast.info("Calling is disabled until the message request is accepted.");
+      return;
+    }
     const targetUsers = (conversation.participants || []).filter(
       (p) => (p?._id || p)?.toString() !== myId
     );
@@ -879,63 +929,125 @@ export function ChatRoomScreen() {
           </View>
         )}
 
-        <SafeAreaView
-          edges={["bottom"]}
-          style={[
-            styles.composerWrap,
-            { backgroundColor: colors.header, borderTopColor: colors.border },
-          ]}
-        >
-          <View
+        {isRequestLocked ? (
+          <SafeAreaView
+            edges={["bottom"]}
             style={[
-              styles.inputPill,
-              {
-                backgroundColor: colors.inputBg,
-                borderColor: colors.inputBorder,
-              },
+              styles.requestBar,
+              { backgroundColor: colors.header, borderTopColor: colors.border },
             ]}
           >
-            <TextInput
-              value={text}
-              onChangeText={handleChangeText}
-              onFocus={() => setAttachOpen(false)}
-              placeholder="Message"
-              placeholderTextColor={colors.textSecondary}
-              multiline
-              maxLength={4000}
-              style={[styles.composerInput, { color: colors.text }]}
-            />
-            <TouchableOpacity
-              onPress={() => setAttachOpen((v) => !v)}
-              style={styles.pillIconBtn}
-            >
-              <Ionicons name="attach" size={22} color={colors.icon} />
-            </TouchableOpacity>
-            {!text.trim() && !editingMessage && (
-              <TouchableOpacity onPress={handleOpenCamera} style={styles.pillIconBtn}>
-                <Ionicons name="camera-outline" size={21} color={colors.icon} />
-              </TouchableOpacity>
+            {isIncomingRequest ? (
+              <>
+                <Text style={[styles.requestTitle, { color: colors.text }]}>
+                  Message request from {display.name}
+                </Text>
+                <Text style={[styles.requestDesc, { color: colors.textSecondary }]}>
+                  Accept this request to allow messaging and calling with {display.name}.
+                </Text>
+                <View style={styles.requestBtns}>
+                  <TouchableOpacity
+                    disabled={requestBusy}
+                    onPress={handleDeclineRequest}
+                    style={[
+                      styles.reqBtn,
+                      { borderColor: colors.dangerColor, borderWidth: 1 },
+                    ]}
+                  >
+                    <Text style={[styles.reqBtnText, { color: colors.dangerColor }]}>
+                      Decline
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    disabled={requestBusy}
+                    onPress={handleAcceptRequest}
+                    style={[styles.reqBtn, { backgroundColor: colors.primary }]}
+                  >
+                    <Text style={[styles.reqBtnText, { color: "#FFFFFF" }]}>
+                      {requestBusy ? "Accepting..." : "Accept"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : isOutgoingRequest ? (
+              <>
+                <Text style={[styles.requestTitle, { color: colors.text }]}>
+                  Message request sent
+                </Text>
+                <Text style={[styles.requestDesc, { color: colors.textSecondary }]}>
+                  You can message or call {display.name} once they accept your request.
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={[styles.requestTitle, { color: colors.dangerColor }]}>
+                  Request declined
+                </Text>
+                <Text style={[styles.requestDesc, { color: colors.textSecondary }]}>
+                  Messaging is disabled because this request was declined.
+                </Text>
+              </>
             )}
-          </View>
-
-          <TouchableOpacity
-            activeOpacity={0.85}
-            disabled={!text.trim() || sending}
-            onPress={handleSend}
+          </SafeAreaView>
+        ) : (
+          <SafeAreaView
+            edges={["bottom"]}
             style={[
-              styles.sendBtn,
-              {
-                backgroundColor: text.trim() ? colors.primary : colors.search,
-              },
+              styles.composerWrap,
+              { backgroundColor: colors.header, borderTopColor: colors.border },
             ]}
           >
-            <Ionicons
-              name={editingMessage ? "checkmark" : "send"}
-              size={19}
-              color={text.trim() ? "#FFFFFF" : colors.textSecondary}
-            />
-          </TouchableOpacity>
-        </SafeAreaView>
+            <View
+              style={[
+                styles.inputPill,
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                },
+              ]}
+            >
+              <TextInput
+                value={text}
+                onChangeText={handleChangeText}
+                onFocus={() => setAttachOpen(false)}
+                placeholder="Message"
+                placeholderTextColor={colors.textSecondary}
+                multiline
+                maxLength={4000}
+                style={[styles.composerInput, { color: colors.text }]}
+              />
+              <TouchableOpacity
+                onPress={() => setAttachOpen((v) => !v)}
+                style={styles.pillIconBtn}
+              >
+                <Ionicons name="attach" size={22} color={colors.icon} />
+              </TouchableOpacity>
+              {!text.trim() && !editingMessage && (
+                <TouchableOpacity onPress={handleOpenCamera} style={styles.pillIconBtn}>
+                  <Ionicons name="camera-outline" size={21} color={colors.icon} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <TouchableOpacity
+              activeOpacity={0.85}
+              disabled={!text.trim() || sending}
+              onPress={handleSend}
+              style={[
+                styles.sendBtn,
+                {
+                  backgroundColor: text.trim() ? colors.primary : colors.search,
+                },
+              ]}
+            >
+              <Ionicons
+                name={editingMessage ? "checkmark" : "send"}
+                size={19}
+                color={text.trim() ? "#FFFFFF" : colors.textSecondary}
+              />
+            </TouchableOpacity>
+          </SafeAreaView>
+        )}
       </KeyboardAvoidingView>
 
       {/* Long-press Message Action Sheet */}
@@ -1343,6 +1455,41 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
+  },
+  requestBar: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 14,
+    alignItems: "center",
+    gap: 6,
+  },
+  requestTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  requestDesc: {
+    fontSize: 13,
+    textAlign: "center",
+    lineHeight: 18,
+  },
+  requestBtns: {
+    flexDirection: "row",
+    gap: 12,
+    width: "100%",
+    marginTop: 8,
+  },
+  reqBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reqBtnText: {
+    fontSize: 14.5,
+    fontWeight: "600",
   },
   modalBackdrop: {
     flex: 1,

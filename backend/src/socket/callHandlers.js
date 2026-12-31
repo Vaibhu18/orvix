@@ -1,5 +1,6 @@
 import { CallLog } from "../models/CallLog.js";
 import { User } from "../models/User.js";
+import { Conversation } from "../models/Conversation.js";
 import { notifyIncomingCall, notifyMissedCall } from "../utils/pushNotifications.js";
 
 // Active calls in memory: callId -> { callId, callerId, callerInfo, callType, conversationId, isGroupCall, participants: Set<string>, invited: Set<string>, userMap: Map<string, object>, startedAt, answeredAt }
@@ -69,6 +70,24 @@ export function registerCallHandlers(io, socket) {
 
       if (targets.length === 0) {
         return callback?.({ error: "No valid recipients specified." });
+      }
+
+      // Block 1-to-1 calling until message request is accepted
+      if (!isGroupCall && targets.length === 1) {
+        const directConv = await Conversation.findOne({
+          isGroup: false,
+          participants: { $all: [socket.user._id, targets[0]], $size: 2 },
+        })
+          .select("requestStatus")
+          .lean();
+        if (directConv?.requestStatus && directConv.requestStatus !== "accepted") {
+          return callback?.({
+            error:
+              directConv.requestStatus === "declined"
+                ? "This message request was declined."
+                : "Calling is disabled until the message request is accepted.",
+          });
+        }
       }
 
       const callLog = await CallLog.create({

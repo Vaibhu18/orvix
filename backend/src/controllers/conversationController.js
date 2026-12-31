@@ -5,6 +5,7 @@ import { User } from "../models/User.js";
 import { uploadBufferToCloudinary, deleteFromCloudinary } from "../utils/cloudinaryHelper.js";
 import { createSystemMessage } from "../utils/systemMessage.js";
 import { sanitizeUserForViewer } from "./userController.js";
+import { notifyMessageRequest } from "../utils/pushNotifications.js";
 
 const PARTICIPANT_FIELDS = "name email avatar about phone isOnline lastSeen privacy";
 
@@ -129,15 +130,23 @@ export async function getOrCreateDirect(req, res, next) {
       participants: { $all: [req.user._id, recipientId], $size: 2 },
     });
 
+    let isNewRequest = false;
     if (!conv) {
       conv = await Conversation.create({
         isGroup: false,
         participants: [req.user._id, recipientId],
         createdBy: req.user._id,
         lastMessageAt: new Date(),
+        requestStatus: "pending",
+        requestedBy: req.user._id,
       });
+      isNewRequest = true;
     } else if (conv.deletedFor?.some((id) => id.toString() === req.user._id.toString())) {
       conv.deletedFor = conv.deletedFor.filter((id) => id.toString() !== req.user._id.toString());
+      // If the user who previously declined chooses to start the chat again, accept it
+      if (conv.requestStatus === "declined" && conv.requestedBy?.toString() !== req.user._id.toString()) {
+        conv.requestStatus = "accepted";
+      }
       await conv.save();
     }
 
@@ -148,6 +157,17 @@ export async function getOrCreateDirect(req, res, next) {
         populate: { path: "senderId", select: "name avatar" },
       })
       .lean();
+
+    if (isNewRequest) {
+      const io = req.app.get("io");
+      if (io) {
+        io.to(`user:${recipientId.toString()}`).emit(
+          "conversation:new",
+          formatConversation(populated, recipientId, 0)
+        );
+      }
+      notifyMessageRequest({ conversation: conv, requester: req.user }).catch(() => {});
+    }
 
     res.status(200).json({ conversation: formatConversation(populated, req.user._id, 0) });
   } catch (err) {
@@ -623,6 +643,130 @@ export async function clearChat(req, res, next) {
     }
 
     res.json({ message: "Chat cleared.", clearedAt: now });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/conversations/:id/request/accept
+ * Recipient accepts a pending 1:1 message request.
+ */
+export async function acceptMessageRequest(req, res, next) {
+  try {
+    const conv = await Conversation.findOne({
+      _id: req.params.id,
+      participants: req.user._id,
+      isGroup: false,
+    });
+    if (!conv) {
+      return res.status(404).json({ message: "Conversation not found." });
+    }
+
+    const uid = req.user._id.toString();
+    if (conv.requestStatus === "accepted") {
+      const existing = await Conversation.findById(conv._id)
+        .populate("participants", PARTICIPANT_FIELDS)
+        .populate({
+          path: "lastMessage",
+          populate: { path: "senderId", select: "name avatar" },
+        })
+        .lean();
+      return res.json({ conversation: formatConversation(existing, req.user._id, 0) });
+    }
+
+    if (conv.requestedBy && conv.requestedBy.toString() === uid) {
+      return res.status(403).json({ message: "Only the recipient can accept a message request." });
+    }
+
+    conv.requestStatus = "accepted";
+    conv.deletedFor = [];
+    conv.lastMessageAt = new Date();
+    await conv.save();
+
+    const io = req.app.get("io");
+    const sysMsg = await createSystemMessage(
+      io,
+      conv._id,
+      `${req.user.name} accepted the message request.`
+    );
+    conv.lastMessage = sysMsg._id;
+    conv.lastMessageAt = sysMsg.createdAt;
+    await conv.save();
+
+    const populated = await Conversation.findById(conv._id)
+      .populate("participants", PARTICIPANT_FIELDS)
+      .populate({
+        path: "lastMessage",
+        populate: { path: "senderId", select: "name avatar" },
+      })
+      .lean();
+
+    if (io) {
+      conv.participants.forEach((pid) => {
+        io.to(`user:${pid.toString()}`).emit(
+          "conversation:updated",
+          formatConversation(populated, pid, 0)
+        );
+      });
+    }
+
+    res.json({ conversation: formatConversation(populated, req.user._id, 0) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/conversations/:id/request/decline
+ * Recipient declines a pending 1:1 message request.
+ */
+export async function declineMessageRequest(req, res, next) {
+  try {
+    const conv = await Conversation.findOne({
+      _id: req.params.id,
+      participants: req.user._id,
+      isGroup: false,
+    });
+    if (!conv) {
+      return res.status(404).json({ message: "Conversation not found." });
+    }
+
+    const uid = req.user._id.toString();
+    if (conv.requestedBy && conv.requestedBy.toString() === uid) {
+      return res.status(403).json({ message: "Only the recipient can decline a message request." });
+    }
+
+    conv.requestStatus = "declined";
+    if (!conv.deletedFor.some((id) => id.toString() === uid)) {
+      conv.deletedFor.push(req.user._id);
+    }
+    await conv.save();
+
+    const populated = await Conversation.findById(conv._id)
+      .populate("participants", PARTICIPANT_FIELDS)
+      .populate({
+        path: "lastMessage",
+        populate: { path: "senderId", select: "name avatar" },
+      })
+      .lean();
+
+    const io = req.app.get("io");
+    if (io) {
+      io.to(`user:${uid}`).emit("conversation:removed", {
+        conversationId: conv._id.toString(),
+      });
+      conv.participants.forEach((pid) => {
+        if (pid.toString() !== uid) {
+          io.to(`user:${pid.toString()}`).emit(
+            "conversation:updated",
+            formatConversation(populated, pid, 0)
+          );
+        }
+      });
+    }
+
+    res.json({ conversationId: conv._id.toString(), requestStatus: "declined" });
   } catch (err) {
     next(err);
   }

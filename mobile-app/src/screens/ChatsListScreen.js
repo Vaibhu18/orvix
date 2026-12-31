@@ -26,6 +26,7 @@ import {
 
 const FILTERS = [
   { key: "all", label: "All" },
+  { key: "requests", label: "Requests" },
   { key: "unread", label: "Unread" },
   { key: "groups", label: "Groups" },
   { key: "favorites", label: "Favorites" },
@@ -62,6 +63,17 @@ export function ChatsListScreen() {
     [user?.markedUnreadChats]
   );
 
+  const pendingRequestsCount = useMemo(
+    () =>
+      conversations.filter((conv) => {
+        if (conv.isGroup) return false;
+        const reqStatus = conv.requestStatus || "accepted";
+        const requesterId = (conv.requestedBy?._id || conv.requestedBy || "").toString();
+        return reqStatus === "pending" && requesterId !== myId;
+      }).length,
+    [conversations, myId]
+  );
+
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return conversations
@@ -69,7 +81,13 @@ export function ChatsListScreen() {
         const cid = conv._id?.toString();
         const isArchived = archivedSet.has(cid);
         const isUnread = (conv.unreadCount || 0) > 0 || markedUnreadSet.has(cid);
+        const reqStatus = conv.isGroup ? "accepted" : conv.requestStatus || "accepted";
+        const requesterId = (conv.requestedBy?._id || conv.requestedBy || "").toString();
+        const isIncomingRequest = reqStatus === "pending" && requesterId !== myId;
 
+        if (activeFilter === "requests") {
+          return isIncomingRequest;
+        }
         if (activeFilter === "archived") {
           if (!isArchived) return false;
         } else if (isArchived) {
@@ -110,6 +128,11 @@ export function ChatsListScreen() {
       lastMsg && (lastMsg.senderId?._id || lastMsg.senderId)?.toString() === myId;
     const typingList = typingByConv[cid] || [];
     const isTyping = typingList.length > 0;
+    const reqStatus = item.isGroup ? "accepted" : item.requestStatus || "accepted";
+    const requesterId = (item.requestedBy?._id || item.requestedBy || "").toString();
+    const isIncomingRequest = reqStatus === "pending" && requesterId !== myId;
+    const isOutgoingRequest = reqStatus === "pending" && requesterId === myId;
+    const isDeclinedRequest = reqStatus === "declined";
 
     return (
       <TouchableOpacity
@@ -158,6 +181,27 @@ export function ChatsListScreen() {
                     ? `${typingList[0]?.userName || "Someone"} is typing...`
                     : "typing..."}
                 </Text>
+              ) : isIncomingRequest ? (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.previewText, { color: colors.primary, fontWeight: "600" }]}
+                >
+                  Sent you a message request
+                </Text>
+              ) : isOutgoingRequest ? (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.previewText, { color: colors.textSecondary, fontStyle: "italic" }]}
+                >
+                  Message request sent
+                </Text>
+              ) : isDeclinedRequest ? (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.previewText, { color: colors.dangerColor, fontStyle: "italic" }]}
+                >
+                  Request declined
+                </Text>
               ) : (
                 <>
                   {isLastMine && lastMsg?.type !== "system" && !lastMsg?.isDeletedForEveryone && (
@@ -182,6 +226,11 @@ export function ChatsListScreen() {
             </View>
 
             <View style={styles.badges}>
+              {isIncomingRequest && (
+                <View style={[styles.reqBadge, { backgroundColor: colors.primary + "22" }]}>
+                  <Text style={[styles.reqBadgeText, { color: colors.primary }]}>Request</Text>
+                </View>
+              )}
               {isMuted && (
                 <Ionicons name="volume-mute" size={14} color={colors.textSecondary} />
               )}
@@ -266,7 +315,9 @@ export function ChatsListScreen() {
                   { color: active ? colors.chipActiveText : colors.textSecondary },
                 ]}
               >
-                {f.label}
+                {f.key === "requests" && pendingRequestsCount > 0
+                  ? `${f.label} (${pendingRequestsCount})`
+                  : f.label}
               </Text>
             </TouchableOpacity>
           );
@@ -430,6 +481,15 @@ const styles = StyleSheet.create({
   unreadText: {
     color: "#FFFFFF",
     fontSize: 11,
+    fontWeight: "700",
+  },
+  reqBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  reqBadgeText: {
+    fontSize: 10.5,
     fontWeight: "700",
   },
   emptyContainer: {

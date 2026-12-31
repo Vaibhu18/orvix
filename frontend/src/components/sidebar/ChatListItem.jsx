@@ -101,6 +101,11 @@ export function ChatListItem({ conversation, isActive, onSelect, onDeleteRequest
   const isMyLastMsg = (lastMsg?.senderId?._id || lastMsg?.senderId)?.toString() === myId;
   const unreadCount = conversation.unreadCount || 0;
   const showUnreadBadge = unreadCount > 0 || isMarkedUnread;
+  const reqStatus = conversation.isGroup ? "accepted" : conversation.requestStatus || "accepted";
+  const requesterId = (conversation.requestedBy?._id || conversation.requestedBy || "").toString();
+  const isIncomingRequest = reqStatus === "pending" && requesterId !== myId;
+  const isOutgoingRequest = reqStatus === "pending" && requesterId === myId;
+  const isDeclinedRequest = reqStatus === "declined";
 
   const typingText =
     typingUsers.length > 0
@@ -158,6 +163,14 @@ export function ChatListItem({ conversation, isActive, onSelect, onDeleteRequest
           >
             {typingText ? (
               <span className="truncate font-medium text-[#0088F8] dark:text-[#60a5fa]">{typingText}</span>
+            ) : isIncomingRequest ? (
+              <span className="truncate font-semibold text-[#0088F8] dark:text-[#60b4ff]">
+                Sent you a message request
+              </span>
+            ) : isOutgoingRequest ? (
+              <span className="truncate italic opacity-80">Message request sent</span>
+            ) : isDeclinedRequest ? (
+              <span className="truncate italic text-wa-danger">Request declined</span>
             ) : lastMsg ? (
               <>
                 {isMyLastMsg && lastMsg.type !== "system" && !lastMsg.isDeletedForEveryone && (
@@ -178,6 +191,11 @@ export function ChatListItem({ conversation, isActive, onSelect, onDeleteRequest
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {isIncomingRequest && (
+              <span className="rounded-full bg-[#0088F8]/15 px-2 py-0.5 text-[10.5px] font-semibold text-[#0088F8] dark:text-[#60b4ff]">
+                Request
+              </span>
+            )}
             {isMuted && <BsVolumeMuteFill className="size-3.5 text-wa-text-secondary" />}
             {isPinned && <BsPinAngleFill className="size-3.5 text-wa-text-secondary" />}
             {showUnreadBadge && (

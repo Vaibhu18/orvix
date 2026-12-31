@@ -141,6 +141,15 @@ export async function sendMessage(req, res, next) {
       return res.status(404).json({ message: "Conversation not found." });
     }
 
+    if (!conv.isGroup && conv.requestStatus && conv.requestStatus !== "accepted") {
+      return res.status(403).json({
+        message:
+          conv.requestStatus === "declined"
+            ? "This message request was declined."
+            : "Message request pending. Messaging is enabled once the participant accepts.",
+      });
+    }
+
     if (!req.file && !text.trim() && !statusQuote) {
       return res.status(400).json({ message: "Message content or attachment is required." });
     }
@@ -538,6 +547,9 @@ export async function forwardMessage(req, res, next) {
         participants: req.user._id,
       });
       if (!conv) continue;
+      if (!conv.isGroup && conv.requestStatus && conv.requestStatus !== "accepted") {
+        continue;
+      }
 
       const msg = await Message.create({
         conversationId: conv._id,

@@ -80,6 +80,18 @@ const conversationSchema = new mongoose.Schema(
         ref: "User",
       },
     ],
+    // First-time 1:1 message request workflow (groups & legacy chats default to "accepted")
+    requestStatus: {
+      type: String,
+      enum: ["accepted", "pending", "declined"],
+      default: "accepted",
+      index: true,
+    },
+    requestedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
   },
   {
     timestamps: true,

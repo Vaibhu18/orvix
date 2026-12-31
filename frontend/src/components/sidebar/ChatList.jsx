@@ -62,6 +62,16 @@ export function ChatList({ mode = "chats" }) {
     [conversations, archivedSet]
   );
 
+  const pendingRequestsCount = useMemo(() => {
+    const myId = user?._id?.toString();
+    return conversations.filter((c) => {
+      if (c.isGroup) return false;
+      const reqStatus = c.requestStatus || "accepted";
+      const requesterId = (c.requestedBy?._id || c.requestedBy || "").toString();
+      return reqStatus === "pending" && requesterId !== myId;
+    }).length;
+  }, [conversations, user?._id]);
+
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const myId = user?._id?.toString();
@@ -69,6 +79,13 @@ export function ChatList({ mode = "chats" }) {
     return conversations
       .filter((c) => {
         const isArch = archivedSet.has(c._id);
+        const reqStatus = c.isGroup ? "accepted" : c.requestStatus || "accepted";
+        const requesterId = (c.requestedBy?._id || c.requestedBy || "").toString();
+        const isIncomingReq = reqStatus === "pending" && requesterId !== myId;
+
+        if (activeFilter === "requests") {
+          return isIncomingReq;
+        }
         if (mode === "archived") return isArch;
         if (mode === "groups") return c.isGroup && !isArch;
         if (isArch) return false;
@@ -118,6 +135,10 @@ export function ChatList({ mode = "chats" }) {
 
   const chips = [
     { id: "all", label: "All" },
+    {
+      id: "requests",
+      label: pendingRequestsCount > 0 ? `Requests (${pendingRequestsCount})` : "Requests",
+    },
     { id: "unread", label: "Unread" },
     { id: "favorites", label: "Favorites" },
     { id: "groups", label: "Groups" },
