@@ -38,6 +38,7 @@ export const useCallStore = create((set) => ({
   videoEnabled: true,
   facingMode: "user",
   networkQuality: "good",
+  connectionDetail: "",
 
   // Handlers registered by useWebRTC hook
   handlers: {
@@ -101,6 +102,7 @@ export const useCallStore = create((set) => ({
     })),
   setControlState: (patch) => set(patch),
   setNetworkQuality: (networkQuality) => set({ networkQuality }),
+  setConnectionDetail: (connectionDetail) => set({ connectionDetail }),
 
   resetCallState: () =>
     set({
@@ -115,5 +117,6 @@ export const useCallStore = create((set) => ({
       videoEnabled: true,
       facingMode: "user",
       networkQuality: "good",
+      connectionDetail: "",
     }),
 }));

@@ -13,6 +13,11 @@ const IS_EXPO_GO =
 
 let currentPushToken = null;
 let pendingCallPayload = null;
+let lastPushState = { status: "unknown", token: "", error: "" };
+
+export function getPushState() {
+  return lastPushState;
+}
 
 export function consumePendingCallNotification() {
   const val = pendingCallPayload;
@@ -108,10 +113,20 @@ export async function registerForPushNotifications() {
 
   // Expo Go removed remote push notifications on Android SDK 53+
   if (IS_EXPO_GO && Platform.OS === "android") {
+    lastPushState = {
+      status: "unavailable",
+      token: "",
+      error: "Remote push is not supported in Expo Go on Android.",
+    };
     return null;
   }
 
   if (!Device.isDevice) {
+    lastPushState = {
+      status: "unavailable",
+      token: "",
+      error: "Use a physical device for push notifications.",
+    };
     return null;
   }
 
@@ -123,26 +138,40 @@ export async function registerForPushNotifications() {
       finalStatus = requested.status;
     }
     if (finalStatus !== "granted") {
+      lastPushState = {
+        status: "denied",
+        token: "",
+        error: "Notification permission denied. Enable it in phone Settings.",
+      };
       return null;
     }
 
     const projectId =
       Constants.expoConfig?.extra?.eas?.projectId ||
       Constants.easConfig?.projectId;
-    if (!projectId) return null;
+    if (!projectId) {
+      lastPushState = { status: "error", token: "", error: "Missing EAS projectId." };
+      return null;
+    }
 
     const tokenRes = await Notifications.getExpoPushTokenAsync({ projectId });
     const token = tokenRes?.data;
-    if (!token) return null;
+    if (!token) {
+      lastPushState = { status: "error", token: "", error: "Expo did not return a push token." };
+      return null;
+    }
 
     currentPushToken = token;
     await api.post("/users/push-token", {
       token,
       platform: Platform.OS,
     });
+    lastPushState = { status: "registered", token, error: "" };
     return token;
   } catch (err) {
-    console.warn("[Push] Registration skipped:", err?.message || err);
+    const message = err?.message || String(err);
+    lastPushState = { status: "error", token: "", error: message };
+    console.warn("[Push] Registration skipped:", message);
     return null;
   }
 }

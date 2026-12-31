@@ -358,35 +358,28 @@ export function useWebRTC() {
         });
       }
 
-      applySenderEncodings(pc, currentQualityRef.current);
-
       pc.ontrack = (event) => {
-        const incomingTracks = [];
-        if (event.streams && event.streams[0]) {
-          event.streams[0].getTracks().forEach((t) => incomingTracks.push(t));
+        const nativeStream = event.streams?.[0] || null;
+        if (nativeStream) {
+          // Reuse react-native-webrtc's native-backed remote MediaStream directly
+          // so we don't leak detached streams or churn RTCView streamURLs.
+          if (event.track && !nativeStream.getTrackById?.(event.track.id)) {
+            nativeStream._tracks?.push(event.track);
+          }
+          useCallStore.getState().setRemoteStream(peerId, nativeStream);
+          return;
         }
+
+        // Fallback when event.streams is empty (track-only ontrack)
         if (event.track) {
-          incomingTracks.push(event.track);
-        }
-
-        const existing = remoteTracksRef.current[peerId] || [];
-        const byId = new Map();
-        [...existing, ...incomingTracks].forEach((t) => {
-          if (t && t.id) byId.set(t.id, t);
-        });
-        const mergedTracks = Array.from(byId.values());
-        remoteTracksRef.current[peerId] = mergedTracks;
-
-        // Always construct a fresh MediaStream wrapper so React / RTCView updates when video arrives
-        let finalStream = null;
-        if (MediaStream && mergedTracks.length > 0) {
-          finalStream = new MediaStream(mergedTracks);
-        } else if (event.streams?.[0]) {
-          finalStream = event.streams[0];
-        }
-
-        if (finalStream) {
-          useCallStore.getState().setRemoteStream(peerId, finalStream);
+          const existing = remoteTracksRef.current[peerId] || [];
+          if (!existing.some((t) => t.id === event.track.id)) {
+            remoteTracksRef.current[peerId] = [...existing, event.track];
+          }
+          if (MediaStream) {
+            const fallbackStream = new MediaStream(remoteTracksRef.current[peerId]);
+            useCallStore.getState().setRemoteStream(peerId, fallbackStream);
+          }
         }
       };
 
@@ -401,10 +394,14 @@ export function useWebRTC() {
       };
 
       const handleState = (state) => {
-        if (state === "connected" || state === "completed") {
+        if (state === "checking" || state === "new") {
+          useCallStore.getState().setConnectionDetail("Connecting...");
+        } else if (state === "connected" || state === "completed") {
+          useCallStore.getState().setConnectionDetail("");
           markPeerConnected(peerId);
           applySenderEncodings(pc, currentQualityRef.current);
         } else if (state === "disconnected") {
+          useCallStore.getState().setConnectionDetail("Reconnecting...");
           if (!disconnectTimersRef.current[peerId]) {
             disconnectTimersRef.current[peerId] = setTimeout(() => {
               delete disconnectTimersRef.current[peerId];
@@ -415,6 +412,9 @@ export function useWebRTC() {
             }, 4000);
           }
         } else if (state === "failed") {
+          useCallStore
+            .getState()
+            .setConnectionDetail("Connection failed (TURN server may be needed)");
           pc.restartIce?.();
         }
       };

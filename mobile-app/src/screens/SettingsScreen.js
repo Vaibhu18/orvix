@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import { useAuthStore } from "../store/useAuthStore";
 import { useUIStore, useColors } from "../store/useUIStore";
 import { useChatStore } from "../store/useChatStore";
 import { api } from "../services/api";
+import { getPushState, registerForPushNotifications } from "../services/notifications";
 import { toast } from "../store/useToastStore";
 import { UserAvatar } from "../components/common/UserAvatar";
 
@@ -34,6 +35,18 @@ export function SettingsScreen() {
   const resetChats = useChatStore((s) => s.reset);
   const theme = useUIStore((s) => s.theme);
   const toggleTheme = useUIStore((s) => s.toggleTheme);
+  const [pushState, setPushState] = useState(() => getPushState());
+
+  const handleRetryPush = async () => {
+    await registerForPushNotifications();
+    const next = getPushState();
+    setPushState(next);
+    if (next.status === "registered") {
+      toast.success("Notifications enabled!");
+    } else if (next.error) {
+      toast.error(next.error);
+    }
+  };
 
   const privacy = user?.privacy || {
     lastSeen: "everyone",
@@ -199,6 +212,35 @@ export function SettingsScreen() {
             </View>
             <Text style={[styles.scopeValue, { color: colors.primary }]}>
               {SCOPE_LABEL[privacy.about] || "Everyone"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={[styles.section, { borderBottomColor: colors.search }]}>
+          <Text style={[styles.sectionTitle, { color: colors.primary }]}>Notifications</Text>
+          <TouchableOpacity onPress={handleRetryPush} style={styles.settingRow}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={[styles.settingLabel, { color: colors.text }]}>
+                Push notifications
+              </Text>
+              <Text style={[styles.settingDesc, { color: colors.textSecondary }]} numberOfLines={3}>
+                {pushState.status === "registered"
+                  ? "Enabled for calls & messages"
+                  : pushState.error || "Tap to register this device"}
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.scopeValue,
+                {
+                  color:
+                    pushState.status === "registered"
+                      ? "#22c55e"
+                      : colors.primary,
+                },
+              ]}
+            >
+              {pushState.status === "registered" ? "Active" : "Retry"}
             </Text>
           </TouchableOpacity>
         </View>

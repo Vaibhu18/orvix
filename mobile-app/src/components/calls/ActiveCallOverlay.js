@@ -45,11 +45,12 @@ export function ActiveCallOverlay() {
   const localStream = useCallStore((s) => s.localStream);
   const remoteStreams = useCallStore((s) => s.remoteStreams);
   const remoteMediaStates = useCallStore((s) => s.remoteMediaStates);
-  const streamRevision = useCallStore((s) => s.streamRevision);
+  useCallStore((s) => s.streamRevision); // subscribe so track updates re-render without remounting RTCView
   const audioEnabled = useCallStore((s) => s.audioEnabled);
   const videoEnabled = useCallStore((s) => s.videoEnabled);
   const facingMode = useCallStore((s) => s.facingMode);
   const networkQuality = useCallStore((s) => s.networkQuality);
+  const connectionDetail = useCallStore((s) => s.connectionDetail);
   const handlers = useCallStore((s) => s.handlers);
 
   const [elapsed, setElapsed] = useState(0);
@@ -169,7 +170,7 @@ export function ActiveCallOverlay() {
     const sUrl = stream?.toURL?.();
 
     return (
-      <View key={`${peerId}-${streamRevision}`} style={styles.tile}>
+      <View key={peerId} style={styles.tile}>
         {hasVid && sUrl && RTCView ? (
           <RTCView
             streamURL={sUrl}
@@ -211,7 +212,7 @@ export function ActiveCallOverlay() {
           <View style={StyleSheet.absoluteFill}>
             {localUrl && videoEnabled ? (
               <RTCView
-                key={`local-wait-${streamRevision}`}
+                key={localUrl}
                 streamURL={localUrl}
                 objectFit="cover"
                 mirror={facingMode !== "environment"}
@@ -233,7 +234,7 @@ export function ActiveCallOverlay() {
           /* WhatsApp-style 1-to-1 connected video call */
           swapped && localUrl && videoEnabled && RTCView ? (
             <RTCView
-              key={`local-swap-${streamRevision}`}
+              key={localUrl}
               streamURL={localUrl}
               objectFit="cover"
               mirror={facingMode !== "environment"}
@@ -271,7 +272,7 @@ export function ActiveCallOverlay() {
             {localUrl && videoEnabled && RTCView && (
               <View style={styles.tile}>
                 <RTCView
-                  key={`local-grid-${streamRevision}`}
+                  key={localUrl}
                   streamURL={localUrl}
                   objectFit="cover"
                   mirror={facingMode !== "environment"}
@@ -311,7 +312,7 @@ export function ActiveCallOverlay() {
           >
             {swapped && remoteHasVideo ? (
               <RTCView
-                key={`pip-remote-${streamRevision}`}
+                key={`pip-${primaryRemoteStream.toURL()}`}
                 streamURL={primaryRemoteStream.toURL()}
                 objectFit="cover"
                 zOrder={1}
@@ -319,7 +320,7 @@ export function ActiveCallOverlay() {
               />
             ) : !swapped && videoEnabled ? (
               <RTCView
-                key={`pip-local-${streamRevision}`}
+                key={`pip-${localUrl}`}
                 streamURL={localUrl}
                 objectFit="cover"
                 mirror={facingMode !== "environment"}
@@ -346,7 +347,7 @@ export function ActiveCallOverlay() {
           </Text>
           <View style={styles.topMeta}>
             <Ionicons name="lock-closed" size={10} color="rgba(255,255,255,0.65)" />
-            <Text style={styles.topStatus}>{statusText}</Text>
+            <Text style={styles.topStatus}>{connectionDetail || statusText}</Text>
             {activeCall.status === "connected" && <SignalBars quality={networkQuality} />}
           </View>
         </View>
